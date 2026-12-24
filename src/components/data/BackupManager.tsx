@@ -1,18 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
-import {
-  XIcon,
-  PlusIcon,
-  RotateCcwIcon,
-  TrashIcon,
-  AlertTriangleIcon,
-} from "lucide-react";
+import { XIcon, PlusIcon, RotateCcwIcon, TrashIcon, AlertTriangleIcon } from "lucide-react";
 import type { BackupInfo } from "@/lib/types";
-import {
-  listBackups,
-  createBackup,
-  restoreBackup,
-  deleteBackup,
-} from "@/lib/tauri";
+import { listBackups, createBackup, restoreBackup, deleteBackup } from "@/lib/tauri";
 
 interface BackupManagerProps {
   isOpen: boolean;
@@ -82,7 +71,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [loadBackups]
+    [loadBackups],
   );
 
   const handleDelete = useCallback(
@@ -96,7 +85,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [loadBackups]
+    [loadBackups],
   );
 
   if (!isOpen) return null;
@@ -135,11 +124,15 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4">
           {loading && (
-            <p className="text-center text-sm text-gray-500 dark:text-gray-400">Loading backups...</p>
+            <p className="text-center text-sm text-gray-500 dark:text-gray-400">
+              Loading backups...
+            </p>
           )}
 
           {!loading && backups.length === 0 && (
-            <p className="text-center text-sm text-gray-500 dark:text-gray-400">No backups found.</p>
+            <p className="text-center text-sm text-gray-500 dark:text-gray-400">
+              No backups found.
+            </p>
           )}
 
           {!loading && backups.length > 0 && (
@@ -159,18 +152,14 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
                   </div>
                   <div className="flex gap-1">
                     <button
-                      onClick={() =>
-                        setConfirmAction({ type: "restore", id: backup.id })
-                      }
+                      onClick={() => setConfirmAction({ type: "restore", id: backup.id })}
                       className="rounded p-1.5 text-gray-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 hover:text-blue-600 dark:hover:text-blue-400"
                       title="Restore"
                     >
                       <RotateCcwIcon size={14} />
                     </button>
                     <button
-                      onClick={() =>
-                        setConfirmAction({ type: "delete", id: backup.id })
-                      }
+                      onClick={() => setConfirmAction({ type: "delete", id: backup.id })}
                       className="rounded p-1.5 text-gray-400 hover:bg-red-50 dark:hover:bg-red-900/30 hover:text-red-600 dark:hover:text-red-400"
                       title="Delete"
                     >

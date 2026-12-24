@@ -25,12 +25,25 @@ const SIDEBAR_WIDTH_KEY = "muttontext-sidebar-width";
  * Uses CSS Grid for layout: menu bar at top, sidebar on left, content on right.
  * Sidebar is resizable with min/max width constraints and persists size in localStorage.
  */
-export const MainLayout: React.FC<MainLayoutProps> = ({ children, onOpenPreferences, onOpenImport, onOpenExport, onOpenBackups, onNewCombo, onNewGroup, onEnableAll, onDisableAll, onCheckForUpdates }) => {
+export const MainLayout: React.FC<MainLayoutProps> = ({
+  children,
+  onOpenPreferences,
+  onOpenImport,
+  onOpenExport,
+  onOpenBackups,
+  onNewCombo,
+  onNewGroup,
+  onEnableAll,
+  onDisableAll,
+  onCheckForUpdates,
+}) => {
   const [sidebarWidth, setSidebarWidth] = React.useState(() => {
     const saved = localStorage.getItem(SIDEBAR_WIDTH_KEY);
     if (saved) {
       const parsed = parseInt(saved, 10);
-      return isNaN(parsed) ? SIDEBAR_DEFAULT_WIDTH : Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, parsed));
+      return isNaN(parsed)
+        ? SIDEBAR_DEFAULT_WIDTH
+        : Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, parsed));
     }
     return SIDEBAR_DEFAULT_WIDTH;
   });
@@ -45,10 +58,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children, onOpenPreferen
     if (!isResizing) return;
 
     const handleMouseMove = (e: MouseEvent) => {
-      const newWidth = Math.max(
-        SIDEBAR_MIN_WIDTH,
-        Math.min(SIDEBAR_MAX_WIDTH, e.clientX)
-      );
+      const newWidth = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, e.clientX));
       setSidebarWidth(newWidth);
     };
 
@@ -71,7 +81,17 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ children, onOpenPreferen
 
   return (
     <div className="flex h-screen flex-col bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100">
-      <MenuBar onOpenPreferences={onOpenPreferences} onOpenImport={onOpenImport} onOpenExport={onOpenExport} onOpenBackups={onOpenBackups} onNewCombo={onNewCombo} onNewGroup={onNewGroup} onEnableAll={onEnableAll} onDisableAll={onDisableAll} onCheckForUpdates={onCheckForUpdates} />
+      <MenuBar
+        onOpenPreferences={onOpenPreferences}
+        onOpenImport={onOpenImport}
+        onOpenExport={onOpenExport}
+        onOpenBackups={onOpenBackups}
+        onNewCombo={onNewCombo}
+        onNewGroup={onNewGroup}
+        onEnableAll={onEnableAll}
+        onDisableAll={onDisableAll}
+        onCheckForUpdates={onCheckForUpdates}
+      />
 
       {/* Main content area with resizable sidebar */}
       <div className="flex flex-1 overflow-hidden">

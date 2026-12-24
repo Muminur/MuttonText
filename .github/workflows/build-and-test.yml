@@ -1,42 +1,44 @@
-name: Build and Test
+name: CI
 
 on:
-  push:
-    branches: [ main ]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Test on Ubuntu ${{ matrix.ubuntu }}
-    runs-on: ubuntu-latest
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yml
+
+  build-deb:
+    name: Build .deb (${{ matrix.os }})
+    needs: checks
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
-      matrix:
-        ubuntu: ['20.04', '22.04', '24.04']
       fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    env:
+      CARGO_TERM_COLOR: always
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
         with:
-          node-version: '20'
-          cache: 'npm'
+          persist-credentials: false
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
         with:
-          workdir: src-tauri
+          node-version: "20"
+          cache: npm
 
       - name: Install system dependencies
         run: |
@@ -56,48 +58,45 @@ jobs:
             xdotool \
             dpkg-dev
 
-      - name: Install frontend dependencies
-        run: npm ci
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
-      - name: Run TypeScript type check
-        run: npm run typecheck
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
 
-      - name: Run frontend tests
-        run: npm run test
-
-      - name: Run Rust tests
-        run: cd src-tauri && cargo test --lib
+      - run: npm ci
 
       - name: Build .deb package
         run: npm run tauri build -- --bundles deb
 
-      - name: Verify .deb created
+      - name: Verify .deb was created
+        shell: bash
         run: |
-          DEB_FILE=$(find src-tauri/target/release/bundle/deb -name "*.deb" | head -n 1)
-          if [ -z "$DEB_FILE" ]; then
-            echo "ERROR: No .deb file found"
+          shopt -s nullglob
+          debs=(src-tauri/target/release/bundle/deb/*.deb)
+          if [ "${#debs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one .deb, found ${#debs[@]}"
             exit 1
           fi
-          echo "Found: $DEB_FILE"
-          ls -lh "$DEB_FILE"
+          ls -lh "${debs[0]}"
 
-      - name: Test .deb installation (Docker)
+      # apt resolves the declared dependencies for real; an unsatisfiable one fails the job.
+      - name: Install .deb and verify
+        shell: bash
         run: |
-          DEB_FILE=$(find src-tauri/target/release/bundle/deb -name "*.deb" | head -n 1)
-          ./tests/docker/test-install.sh ${{ matrix.ubuntu }} "$DEB_FILE"
+          debs=(./src-tauri/target/release/bundle/deb/*.deb)
+          sudo apt-get install -y "${debs[0]}"
+          command -v muttontext
+          # Tauri derives the package name from productName ("mutton-text", not the binary name).
+          package=$(dpkg-deb -f "${debs[0]}" Package)
+          dpkg -s "$package"
 
       - name: Upload .deb artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: muttontext-ubuntu-${{ matrix.ubuntu }}-deb
+          name: muttontext-deb-${{ matrix.os }}
           path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
           retention-days: 7
-
-  trigger-release:
-    name: Trigger Nightly Release
-    needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Trigger release workflow
-        run: echo "Tests passed - nightly release will be triggered"

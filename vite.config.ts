@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
@@ -20,6 +21,19 @@ export default defineConfig(async () => ({
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
     css: true,
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "lcov"],
+      include: ["src/**"],
+      exclude: [
+        "src/**/__tests__/**",
+        "src/**/*.{test,spec}.{ts,tsx}",
+        "src/test-setup.ts",
+        "src/**/*.d.ts",
+        "src/lib/types.ts", // type declarations only
+      ],
+      // No thresholds yet: the test suite is still very small.
+    },
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

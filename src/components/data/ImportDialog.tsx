@@ -18,6 +18,8 @@ const FORMAT_LABELS: Record<string, string> = {
   muttonTextJson: "MuttonText JSON",
 };
 
+const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
+
 export const ImportDialog: React.FC<ImportDialogProps> = ({
   isOpen,
   onClose,
@@ -62,8 +64,6 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
     }
   }, []);
 
-  const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
-
   const handleFileSelect = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -78,7 +78,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       };
       reader.readAsText(file);
     },
-    [handleFileRead]
+    [handleFileRead],
   );
 
   const handleDrop = useCallback(
@@ -97,7 +97,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       };
       reader.readAsText(file);
     },
-    [handleFileRead]
+    [handleFileRead],
   );
 
   const handleImport = useCallback(async () => {
@@ -233,7 +233,9 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
             <div className="space-y-3">
               <div className="flex items-center gap-2">
                 <CheckCircleIcon size={20} className="text-green-600" />
-                <span className="font-medium text-gray-900 dark:text-gray-100">Import Complete</span>
+                <span className="font-medium text-gray-900 dark:text-gray-100">
+                  Import Complete
+                </span>
               </div>
               <div className="grid grid-cols-3 gap-3 text-center">
                 <div className="rounded border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 p-2">

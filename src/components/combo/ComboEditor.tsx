@@ -93,8 +93,7 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const currentValue = watch("snippet");
-    const newValue =
-      currentValue.substring(0, start) + variable + currentValue.substring(end);
+    const newValue = currentValue.substring(0, start) + variable + currentValue.substring(end);
 
     setValue("snippet", newValue);
 
@@ -125,182 +124,195 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
             </button>
           </div>
           <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-4">
-            {combo
-              ? "Update the combo details below"
-              : "Create a new text expansion combo"}
+            {combo ? "Update the combo details below" : "Create a new text expansion combo"}
           </Dialog.Description>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          {/* Name */}
-          <div>
-            <label htmlFor="name" className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100">
-              Name *
-            </label>
-            <input
-              id="name"
-              type="text"
-              {...register("name")}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="e.g., Email Signature"
-            />
-            {errors.name && (
-              <p className="text-red-500 text-sm mt-1">{errors.name.message}</p>
-            )}
-          </div>
-
-          {/* Description */}
-          <div>
-            <label htmlFor="description" className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100">
-              Description
-            </label>
-            <input
-              id="description"
-              type="text"
-              {...register("description")}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Optional description"
-            />
-          </div>
-
-          {/* Keyword */}
-          <div>
-            <label htmlFor="keyword" className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100">
-              Keyword *
-            </label>
-            <input
-              id="keyword"
-              type="text"
-              {...register("keyword")}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-              placeholder="e.g., sig (no spaces)"
-            />
-            {errors.keyword && (
-              <p className="text-red-500 text-sm mt-1">{errors.keyword.message}</p>
-            )}
-          </div>
-
-          {/* Snippet */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label htmlFor="snippet" className="block text-sm font-medium text-gray-900 dark:text-gray-100">
-                Snippet *
-              </label>
-              <InsertVariableMenu onInsert={insertVariable} />
-            </div>
-            <SnippetEditor
-              id="snippet"
-              ref={snippetRef}
-              value={watch("snippet")}
-              onChange={(value) => setValue("snippet", value)}
-              placeholder="The text to expand..."
-              rows={6}
-              className="w-full"
-            />
-            {errors.snippet && (
-              <p className="text-red-500 text-sm mt-1">{errors.snippet.message}</p>
-            )}
-          </div>
-
-          {/* Group */}
-          <div>
-            <label htmlFor="group" className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100">
-              Group *
-            </label>
-            <Select.Root
-              value={watch("groupId")}
-              onValueChange={(value) => setValue("groupId", value)}
-            >
-              <Select.Trigger
-                id="group"
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-between"
-                aria-label="Group"
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            {/* Name */}
+            <div>
+              <label
+                htmlFor="name"
+                className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
               >
-                <Select.Value />
-                <Select.Icon>
-                  <ChevronDown className="w-4 h-4" />
-                </Select.Icon>
-              </Select.Trigger>
-              <Select.Portal>
-                <Select.Content className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg">
-                  <Select.Viewport className="p-1">
-                    {groups.map((group) => (
-                      <Select.Item
-                        key={group.id}
-                        value={group.id}
-                        className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer flex items-center justify-between dark:text-gray-100"
-                      >
-                        <Select.ItemText>{group.name}</Select.ItemText>
-                        <Select.ItemIndicator>
-                          <Check className="w-4 h-4" />
-                        </Select.ItemIndicator>
-                      </Select.Item>
-                    ))}
-                  </Select.Viewport>
-                </Select.Content>
-              </Select.Portal>
-            </Select.Root>
-          </div>
+                Name *
+              </label>
+              <input
+                id="name"
+                type="text"
+                {...register("name")}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="e.g., Email Signature"
+              />
+              {errors.name && <p className="text-red-500 text-sm mt-1">{errors.name.message}</p>}
+            </div>
 
-          {/* Matching Mode */}
-          <div>
-            <label className="block text-sm font-medium mb-2 text-gray-900 dark:text-gray-100">Matching Mode *</label>
+            {/* Description */}
+            <div>
+              <label
+                htmlFor="description"
+                className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
+              >
+                Description
+              </label>
+              <input
+                id="description"
+                type="text"
+                {...register("description")}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Optional description"
+              />
+            </div>
+
+            {/* Keyword */}
+            <div>
+              <label
+                htmlFor="keyword"
+                className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
+              >
+                Keyword *
+              </label>
+              <input
+                id="keyword"
+                type="text"
+                {...register("keyword")}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                placeholder="e.g., sig (no spaces)"
+              />
+              {errors.keyword && (
+                <p className="text-red-500 text-sm mt-1">{errors.keyword.message}</p>
+              )}
+            </div>
+
+            {/* Snippet */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label
+                  htmlFor="snippet"
+                  className="block text-sm font-medium text-gray-900 dark:text-gray-100"
+                >
+                  Snippet *
+                </label>
+                <InsertVariableMenu onInsert={insertVariable} />
+              </div>
+              <SnippetEditor
+                id="snippet"
+                ref={snippetRef}
+                value={watch("snippet")}
+                onChange={(value) => setValue("snippet", value)}
+                placeholder="The text to expand..."
+                rows={6}
+                className="w-full"
+              />
+              {errors.snippet && (
+                <p className="text-red-500 text-sm mt-1">{errors.snippet.message}</p>
+              )}
+            </div>
+
+            {/* Group */}
+            <div>
+              <label
+                htmlFor="group"
+                className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
+              >
+                Group *
+              </label>
+              <Select.Root
+                value={watch("groupId")}
+                onValueChange={(value) => setValue("groupId", value)}
+              >
+                <Select.Trigger
+                  id="group"
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-between"
+                  aria-label="Group"
+                >
+                  <Select.Value />
+                  <Select.Icon>
+                    <ChevronDown className="w-4 h-4" />
+                  </Select.Icon>
+                </Select.Trigger>
+                <Select.Portal>
+                  <Select.Content className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg">
+                    <Select.Viewport className="p-1">
+                      {groups.map((group) => (
+                        <Select.Item
+                          key={group.id}
+                          value={group.id}
+                          className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer flex items-center justify-between dark:text-gray-100"
+                        >
+                          <Select.ItemText>{group.name}</Select.ItemText>
+                          <Select.ItemIndicator>
+                            <Check className="w-4 h-4" />
+                          </Select.ItemIndicator>
+                        </Select.Item>
+                      ))}
+                    </Select.Viewport>
+                  </Select.Content>
+                </Select.Portal>
+              </Select.Root>
+            </div>
+
+            {/* Matching Mode */}
+            <div>
+              <label className="block text-sm font-medium mb-2 text-gray-900 dark:text-gray-100">
+                Matching Mode *
+              </label>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    {...register("matchingMode")}
+                    value="strict"
+                    className="w-4 h-4"
+                  />
+                  <span className="text-sm text-gray-700 dark:text-gray-300">
+                    Strict (match after word boundary)
+                  </span>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    {...register("matchingMode")}
+                    value="loose"
+                    className="w-4 h-4"
+                  />
+                  <span className="text-sm text-gray-700 dark:text-gray-300">
+                    Loose (match anywhere)
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            {/* Options */}
             <div className="space-y-2">
               <label className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  {...register("matchingMode")}
-                  value="strict"
-                  className="w-4 h-4"
-                />
-                <span className="text-sm text-gray-700 dark:text-gray-300">Strict (match after word boundary)</span>
+                <input type="checkbox" {...register("caseSensitive")} className="w-4 h-4" />
+                <span className="text-sm text-gray-700 dark:text-gray-300">Case Sensitive</span>
               </label>
               <label className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  {...register("matchingMode")}
-                  value="loose"
-                  className="w-4 h-4"
-                />
-                <span className="text-sm text-gray-700 dark:text-gray-300">Loose (match anywhere)</span>
+                <input type="checkbox" {...register("enabled")} className="w-4 h-4" />
+                <span className="text-sm text-gray-700 dark:text-gray-300">Enabled</span>
               </label>
             </div>
-          </div>
 
-          {/* Options */}
-          <div className="space-y-2">
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                {...register("caseSensitive")}
-                className="w-4 h-4"
-              />
-              <span className="text-sm text-gray-700 dark:text-gray-300">Case Sensitive</span>
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" {...register("enabled")} className="w-4 h-4" />
-              <span className="text-sm text-gray-700 dark:text-gray-300">Enabled</span>
-            </label>
-          </div>
-
-          {/* Actions */}
-          <div className="flex justify-end gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-900 dark:text-gray-100"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400"
-            >
-              {submitting ? "Saving..." : "Save"}
-            </button>
-          </div>
-        </form>
-      </Dialog.Content>
+            {/* Actions */}
+            <div className="flex justify-end gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
+              <button
+                type="button"
+                onClick={onCancel}
+                className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-900 dark:text-gray-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400"
+              >
+                {submitting ? "Saving..." : "Save"}
+              </button>
+            </div>
+          </form>
+        </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );

@@ -35,8 +35,7 @@ export const useGroupStore = create<GroupState>((set) => ({
       const groups = await api.getAllGroups();
       set({ groups, loading: false });
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to load groups";
+      const errorMessage = error instanceof Error ? error.message : "Failed to load groups";
       set({ error: errorMessage, loading: false });
     }
   },
@@ -56,8 +55,7 @@ export const useGroupStore = create<GroupState>((set) => ({
       }));
       return newGroup;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to create group";
+      const errorMessage = error instanceof Error ? error.message : "Failed to create group";
       set({ error: errorMessage });
       throw error;
     }
@@ -69,14 +67,11 @@ export const useGroupStore = create<GroupState>((set) => ({
     try {
       const updatedGroup = await api.updateGroup(id, input);
       set((state) => ({
-        groups: state.groups.map((group) =>
-          group.id === id ? updatedGroup : group
-        ),
+        groups: state.groups.map((group) => (group.id === id ? updatedGroup : group)),
       }));
       return updatedGroup;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to update group";
+      const errorMessage = error instanceof Error ? error.message : "Failed to update group";
       set({ error: errorMessage });
       throw error;
     }
@@ -92,8 +87,7 @@ export const useGroupStore = create<GroupState>((set) => ({
         selectedGroupId: state.selectedGroupId === id ? null : state.selectedGroupId,
       }));
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to delete group";
+      const errorMessage = error instanceof Error ? error.message : "Failed to delete group";
       set({ error: errorMessage });
       throw error;
     }
@@ -106,13 +100,12 @@ export const useGroupStore = create<GroupState>((set) => ({
       const newEnabledState = await api.toggleGroup(id);
       set((state) => ({
         groups: state.groups.map((group) =>
-          group.id === id ? { ...group, enabled: newEnabledState } : group
+          group.id === id ? { ...group, enabled: newEnabledState } : group,
         ),
       }));
       return newEnabledState;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to toggle group";
+      const errorMessage = error instanceof Error ? error.message : "Failed to toggle group";
       set({ error: errorMessage });
       throw error;
     }

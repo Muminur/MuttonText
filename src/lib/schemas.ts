@@ -1,6 +1,9 @@
 // Zod schemas for runtime validation of data models
 import { z } from "zod";
 
+// zod 4 compiles validators with `new Function`, which the CSP in tauri.conf.json blocks.
+z.config({ jitless: true });
+
 /**
  * Matching mode enum
  */
@@ -17,15 +20,18 @@ export const pasteMethodSchema = z.enum(["clipboard", "simulateKeystrokes", "xdo
 export const themeSchema = z.enum(["system", "light", "dark"]);
 
 /**
- * Combo schema with full validation
+ * Combo schema with full validation.
+ *
+ * IDs are checked with z.guid() (any 8-4-4-4-12 hex), not z.uuid(): the backend
+ * accepts any such value from imported files, including non-RFC variants.
  */
 export const comboSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   name: z.string(),
   description: z.string(),
   keyword: z.string(),
   snippet: z.string(),
-  groupId: z.string().uuid(),
+  groupId: z.guid(),
   matchingMode: matchingModeSchema,
   caseSensitive: z.boolean(),
   enabled: z.boolean(),
@@ -39,7 +45,7 @@ export const comboSchema = z.object({
  * Group schema with full validation
  */
 export const groupSchema = z.object({
-  id: z.string().uuid(),
+  id: z.guid(),
   name: z.string(),
   description: z.string(),
   enabled: z.boolean(),
@@ -99,7 +105,7 @@ export const createComboSchema = z.object({
     .refine((val) => val.trim().length > 0, {
       message: "Snippet cannot be only whitespace",
     }),
-  groupId: z.string().uuid(),
+  groupId: z.guid(),
   matchingMode: matchingModeSchema,
   caseSensitive: z.boolean(),
   enabled: z.boolean(),

@@ -107,7 +107,9 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({ isOpen, onClose }) =
                       <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
                         {f.label}
                       </span>
-                      <span className="ml-2 text-xs text-gray-400 dark:text-gray-500">{f.extension}</span>
+                      <span className="ml-2 text-xs text-gray-400 dark:text-gray-500">
+                        {f.extension}
+                      </span>
                     </div>
                   </label>
                 ))}

@@ -40,8 +40,8 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
       savedThemeRef.current = preferences?.theme;
       loadPreferences();
     }
-  // intentionally omit preferences?.theme — only capture on open
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // intentionally omit preferences?.theme — only capture on open
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, loadPreferences]);
 
   const handleCancel = useCallback(() => {
@@ -136,7 +136,12 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
         {/* Body */}
         <div className="flex flex-1 overflow-hidden">
           {/* Tab sidebar */}
-          <nav className="w-40 border-r border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 py-2" role="tablist" aria-label="Preference categories" aria-orientation="vertical">
+          <nav
+            className="w-40 border-r border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 py-2"
+            role="tablist"
+            aria-label="Preference categories"
+            aria-orientation="vertical"
+          >
             {TABS.map((tab) => (
               <button
                 key={tab.id}
@@ -157,7 +162,12 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
           </nav>
 
           {/* Tab content */}
-          <div className="flex-1 overflow-y-auto p-6" role="tabpanel" id={`tabpanel-${activeTab}`} aria-labelledby={`tab-${activeTab}`}>
+          <div
+            className="flex-1 overflow-y-auto p-6"
+            role="tabpanel"
+            id={`tabpanel-${activeTab}`}
+            aria-labelledby={`tab-${activeTab}`}
+          >
             {loading ? (
               <p className="text-sm text-gray-500">Loading preferences...</p>
             ) : (

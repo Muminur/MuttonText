@@ -17,7 +17,7 @@ export function useTrapFocus(containerRef: RefObject<HTMLElement | null>) {
       if (e.key !== "Tab") return;
 
       const focusableElements = Array.from(
-        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
       ).filter((el) => el.offsetParent !== null); // visible only
 
       if (focusableElements.length === 0) return;
@@ -58,7 +58,7 @@ export function useArrowNavigation(
     wrap?: boolean;
     orientation?: "vertical" | "horizontal";
     initialIndex?: number;
-  } = {}
+  } = {},
 ) {
   const { wrap = true, orientation = "vertical", initialIndex = 0 } = options;
   const focusedIndexRef = useRef(initialIndex);
@@ -80,9 +80,7 @@ export function useArrowNavigation(
 
         // Focus the element with matching data-index
         const container = e.currentTarget;
-        const target = container.querySelector<HTMLElement>(
-          `[data-index="${next}"]`
-        );
+        const target = container.querySelector<HTMLElement>(`[data-index="${next}"]`);
         target?.focus();
       } else if (e.key === prevKey) {
         e.preventDefault();
@@ -91,9 +89,7 @@ export function useArrowNavigation(
         focusedIndexRef.current = prev;
 
         const container = e.currentTarget;
-        const target = container.querySelector<HTMLElement>(
-          `[data-index="${prev}"]`
-        );
+        const target = container.querySelector<HTMLElement>(`[data-index="${prev}"]`);
         target?.focus();
       } else if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
@@ -109,13 +105,11 @@ export function useArrowNavigation(
         const last = itemCount - 1;
         focusedIndexRef.current = last;
         const container = e.currentTarget;
-        const target = container.querySelector<HTMLElement>(
-          `[data-index="${last}"]`
-        );
+        const target = container.querySelector<HTMLElement>(`[data-index="${last}"]`);
         target?.focus();
       }
     },
-    [itemCount, onSelect, wrap, orientation]
+    [itemCount, onSelect, wrap, orientation],
   );
 
   return { focusedIndex: focusedIndexRef, setFocusedIndex, handleKeyDown };
@@ -133,7 +127,7 @@ export function useClickableKeyboard(onClick: () => void) {
         onClick();
       }
     },
-    [onClick]
+    [onClick],
   );
 
   return { onKeyDown: handleKeyDown, tabIndex: 0, role: "button" as const };

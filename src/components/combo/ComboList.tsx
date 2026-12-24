@@ -12,7 +12,8 @@ type SortField = "name" | "keyword" | "lastUsed" | "useCount";
 type SortDirection = "asc" | "desc";
 
 export function ComboList() {
-  const { combos, loading, error, selectedIds, selectAll, clearSelection, updateCombo } = useComboStore();
+  const { combos, loading, error, selectedIds, selectAll, clearSelection, updateCombo } =
+    useComboStore();
   const { selectedGroupId } = useGroupStore();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -48,7 +49,7 @@ export function ComboList() {
           combo.name.toLowerCase().includes(query) ||
           combo.keyword.toLowerCase().includes(query) ||
           combo.description.toLowerCase().includes(query) ||
-          combo.snippet.toLowerCase().includes(query)
+          combo.snippet.toLowerCase().includes(query),
       );
     }
 
@@ -125,7 +126,8 @@ export function ComboList() {
   };
 
   // Check if all visible combos are selected
-  const allSelected = filteredAndSortedCombos.length > 0 &&
+  const allSelected =
+    filteredAndSortedCombos.length > 0 &&
     filteredAndSortedCombos.every((c) => selectedIds.has(c.id));
   const someSelected = filteredAndSortedCombos.some((c) => selectedIds.has(c.id)) && !allSelected;
 

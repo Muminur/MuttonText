@@ -49,7 +49,7 @@ export const GroupList: React.FC<GroupListProps> = ({
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
-    })
+    }),
   );
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -74,7 +74,12 @@ export const GroupList: React.FC<GroupListProps> = ({
             : "hover:bg-gray-200 dark:hover:bg-gray-700"
         }`}
         onClick={() => onSelectGroup(null)}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectGroup(null); } }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelectGroup(null);
+          }
+        }}
         data-testid="all-combos-group"
         role="treeitem"
         aria-selected={selectedGroupId === null}
@@ -95,11 +100,7 @@ export const GroupList: React.FC<GroupListProps> = ({
       </div>
 
       {/* Regular groups - draggable */}
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragEnd={handleDragEnd}
-      >
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
         <SortableContext
           items={groups.map((group) => group.id)}
           strategy={verticalListSortingStrategy}

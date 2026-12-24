@@ -24,8 +24,12 @@ export const DataTab: React.FC<DataTabProps> = ({ preferences, onChange }) => {
             className="h-4 w-4 rounded border-gray-300 text-blue-600"
           />
           <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Enable automatic backups</span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">Automatically back up your combos</p>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Enable automatic backups
+            </span>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Automatically back up your combos
+            </p>
           </div>
         </label>
 
@@ -56,9 +60,7 @@ export const DataTab: React.FC<DataTabProps> = ({ preferences, onChange }) => {
                 min={1}
                 max={100}
                 value={preferences.maxBackups}
-                onChange={(e) =>
-                  update({ maxBackups: parseInt(e.target.value, 10) || 10 })
-                }
+                onChange={(e) => update({ maxBackups: parseInt(e.target.value, 10) || 10 })}
                 className="block w-32 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
               />
             </div>
@@ -67,7 +69,8 @@ export const DataTab: React.FC<DataTabProps> = ({ preferences, onChange }) => {
 
         <div className="rounded border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 p-3">
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            Data is stored in the application data directory. Backups are saved alongside your combo data.
+            Data is stored in the application data directory. Backups are saved alongside your combo
+            data.
           </p>
         </div>
       </div>
