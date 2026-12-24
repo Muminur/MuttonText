@@ -119,7 +119,8 @@ impl BackupManager {
     /// Backs up everything the user would miss, then removes the oldest backups
     /// beyond `preferences.max_backups`.
     ///
-    /// The new backup and the one with the ID `keep` are never removed.
+    /// The new backup, the one with the ID `keep` and the newest one with combos
+    /// in it are never removed.
     pub fn back_up_and_prune(
         &self,
         combos: &[Combo],
@@ -252,7 +253,9 @@ impl BackupManager {
         Ok(())
     }
 
-    /// Removes the oldest backups beyond `max_backups`, except those in `keep`.
+    /// Removes the oldest backups beyond `max_backups`, except those in `keep` and
+    /// the newest one with combos: backups of an emptied library must not push out
+    /// the last one that has the data.
     ///
     /// Unreadable files are neither counted nor removed: they may be backups of
     /// a newer version, and the user can delete them in the backup dialog.
@@ -260,10 +263,12 @@ impl BackupManager {
         let mut backups = self.list_backups()?;
         backups.retain(|b| b.valid);
         let excess = backups.len().saturating_sub(max_backups as usize);
+        let with_combos = backups.iter().find(|b| b.combo_count > 0);
+        let with_combos = with_combos.map(|b| b.id.as_str());
         for backup in backups
             .iter()
             .rev()
-            .filter(|b| !keep.contains(&b.id.as_str()))
+            .filter(|b| !keep.contains(&b.id.as_str()) && Some(b.id.as_str()) != with_combos)
             .take(excess)
         {
             std::fs::remove_file(&backup.path)?;
@@ -326,21 +331,25 @@ impl BackupManager {
         self.backup_dir.join(format!("{id}.{BACKUP_EXTENSION}"))
     }
 
-    /// Returns the path of an existing backup. IDs come from the webview, so
-    /// everything that could lead out of the backup directory is refused.
+    /// Returns the path of an existing backup.
+    ///
+    /// IDs come from the webview. They are only compared with the names of the
+    /// files in the backup directory and never become a part of a path, so they
+    /// cannot lead out of it.
     fn existing_path(&self, backup_id: &str) -> Result<PathBuf, BackupError> {
+        let mut files = self.backup_files()?.into_iter();
+        if let Some(file) = files.find(|file| file.id == backup_id) {
+            return Ok(file.path);
+        }
         let is_plain_name = !backup_id.is_empty()
             && backup_id
                 .chars()
                 .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
-        if !is_plain_name {
-            return Err(BackupError::InvalidBackupId(backup_id.to_string()));
-        }
-        let path = self.path_of(backup_id);
-        if !path.exists() {
-            return Err(BackupError::NotFound(backup_id.to_string()));
-        }
-        Ok(path)
+        Err(if is_plain_name {
+            BackupError::NotFound(backup_id.to_string())
+        } else {
+            BackupError::InvalidBackupId(backup_id.to_string())
+        })
     }
 }
 
@@ -515,7 +524,7 @@ mod tests {
         back_up(&mgr, &prefs_keeping(3));
 
         let new = mgr
-            .back_up_and_prune(&[], &[], &prefs_keeping(1), Some(&oldest))
+            .back_up_and_prune(&sample_combos(), &[], &prefs_keeping(1), Some(&oldest))
             .unwrap();
 
         assert_eq!(ids(&mgr), vec![new.id, oldest]);
@@ -528,6 +537,18 @@ mod tests {
         let mgr = make_manager(&dir);
         let new = back_up(&mgr, &prefs_keeping(0)).id;
         assert_eq!(ids(&mgr), vec![new]);
+    }
+
+    #[test]
+    fn test_backups_of_an_empty_library_do_not_remove_the_last_one_with_combos() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let good = back_up(&mgr, &prefs_keeping(2)).id;
+        let empty: Vec<_> = (0..3)
+            .map(|_| mgr.back_up_and_prune(&[], &[], &prefs_keeping(2), None))
+            .map(|info| info.unwrap().id)
+            .collect();
+        assert_eq!(ids(&mgr), [&empty[2], &good].map(String::clone));
     }
 
     #[test]
@@ -643,6 +664,27 @@ mod tests {
         ));
         mgr.delete_backup("renamed").unwrap();
         assert_eq!(mgr.list_backups().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn test_every_listed_backup_can_be_restored_and_deleted() {
+        // Names that file managers and browsers give to copies.
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let original = back_up(&mgr, &Preferences::default()).path;
+        for name in ["20260101_120000_000 (1)", "before.the.move", "Kopie – März"] {
+            let copy = dir.path().join(format!("{name}.btbackup"));
+            std::fs::copy(&original, copy).unwrap();
+        }
+
+        let list = mgr.list_backups().unwrap();
+        assert_eq!(list.len(), 4);
+        for backup in list {
+            let restored = mgr.restore_backup(&backup.id).map(|data| data.combos.len());
+            assert!(matches!(restored, Ok(1)), "{}: {restored:?}", backup.id);
+            mgr.delete_backup(&backup.id).unwrap();
+        }
+        assert!(mgr.list_backups().unwrap().is_empty());
     }
 
     // ── Preferences in backups ───────────────────────────────────

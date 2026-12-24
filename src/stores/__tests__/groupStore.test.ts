@@ -77,4 +77,18 @@ describe("groupStore", () => {
     expect(useGroupStore.getState().error).toBe(failure.message);
     expect(useGroupStore.getState().groups).toHaveLength(2);
   });
+
+  it("shows failures of the sidebar actions above the combo list", async () => {
+    // The sidebar has no place for them, and the change would silently be undone.
+    const failure = { code: "STORAGE_ERROR", message: "combos.json could not be opened" };
+    const { deleteGroup, toggleGroup } = useGroupStore.getState();
+    for (const action of [deleteGroup, toggleGroup]) {
+      useComboStore.setState({ actionError: null });
+      vi.mocked(invoke).mockRejectedValueOnce(failure);
+      await expect(action("work")).rejects.toBe(failure);
+      expect(useComboStore.getState().actionError).toBe(failure.message);
+    }
+    await toggleGroup("work");
+    expect(useComboStore.getState().actionError).toBeNull();
+  });
 });

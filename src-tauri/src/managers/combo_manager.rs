@@ -57,7 +57,9 @@ impl ComboManager {
     /// Creates a `ComboManager` for a library that has already been loaded. The
     /// library is repaired in memory only, see `save_repairs`.
     pub fn with_library(mut library: ComboLibrary, storage: ComboStorage) -> Self {
-        let has_unsaved_repairs = repair_library(&mut library);
+        // A file of a newer version stays complete until the first real change.
+        let has_left_out = !storage.left_out().is_empty() && storage.newer_version().is_none();
+        let has_unsaved_repairs = repair_library(&mut library) || has_left_out;
         Self {
             library,
             storage,

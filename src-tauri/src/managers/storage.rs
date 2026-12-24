@@ -23,9 +23,12 @@ pub enum StorageError {
     #[error("Config directory not found")]
     ConfigDirNotFound,
 
-    /// A file lock could not be acquired because another process holds it.
-    #[error("File locked by another process")]
-    FileLocked,
+    /// The file exists but could not be opened. What is in it is unknown, so it
+    /// must not be replaced.
+    #[error(
+        "{0} could not be opened and is therefore not replaced; restart MuttonText to try again"
+    )]
+    NotReplaceable(String),
 
     /// A data migration between schema versions failed.
     #[error("Migration failed: {0}")]
@@ -151,8 +154,8 @@ mod tests {
         let err = StorageError::ConfigDirNotFound;
         assert_eq!(format!("{err}"), "Config directory not found");
 
-        let err = StorageError::FileLocked;
-        assert_eq!(format!("{err}"), "File locked by another process");
+        let err = StorageError::NotReplaceable("combos.json".to_string());
+        assert!(format!("{err}").starts_with("combos.json could not be opened"));
 
         let err = StorageError::MigrationFailed("bad version".to_string());
         assert!(format!("{err}").contains("bad version"));

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::models::preferences::{normalize_excluded_apps, Preferences};
@@ -29,12 +30,24 @@ impl PreferencesStorage {
     ///
     /// If the file does not exist, returns `Preferences::default()`.
     pub fn load(&self) -> Result<Preferences, StorageError> {
-        let mut preferences = self.file.load()?.unwrap_or_else(|| {
+        let preferences = self.file.load_with(parse_preferences)?;
+        let mut preferences = preferences.unwrap_or_else(|| {
             tracing::info!("Preferences file not found, using defaults");
             Preferences::default()
         });
         preferences.excluded_apps = normalize_excluded_apps(preferences.excluded_apps);
         Ok(preferences)
+    }
+
+    /// The preferences in the loaded file that have an unusable value, each with
+    /// the reason. They have their defaults now.
+    pub fn left_out(&self) -> Vec<String> {
+        self.file.left_out()
+    }
+
+    /// Copies a file from which something was left out. Returns the copy's path.
+    pub fn keep_damaged_copy(&self) -> Result<PathBuf, StorageError> {
+        self.file.keep_damaged_copy()
     }
 
     /// The format version of the loaded file if it is newer than this build.
@@ -51,6 +64,28 @@ impl PreferencesStorage {
     pub fn save(&self, prefs: &Preferences) -> Result<(), StorageError> {
         self.file.save(prefs)
     }
+}
+
+/// Reads preferences. One with an unusable value, such as a theme of a newer
+/// version, gets its default; the others are kept.
+fn parse_preferences(
+    json: Value,
+    left_out: &mut Vec<String>,
+) -> Result<Preferences, serde_json::Error> {
+    if let Ok(preferences) = Preferences::deserialize(&json) {
+        return Ok(preferences);
+    }
+    let mut usable = json.clone();
+    if let Some(fields) = usable.as_object_mut() {
+        // Every field may be missing, so each can be checked on its own.
+        fields.retain(|field, value| {
+            let result = Preferences::deserialize(serde_json::json!({ field: value }));
+            result
+                .map_err(|e| left_out.push(format!("{field}: {e}")))
+                .is_ok()
+        });
+    }
+    serde_json::from_value(usable)
 }
 
 /// Performs a single preferences migration step.

@@ -17,4 +17,14 @@ describe("ExportDialog", () => {
 
     expect(await screen.findByText("Serialization failed")).toBeInTheDocument();
   });
+
+  it("says which CSV file is safe to open in a spreadsheet", () => {
+    // Only the cheatsheet escapes text that a spreadsheet would run as a formula.
+    render(<ExportDialog isOpen onClose={vi.fn()} />);
+
+    const textExpander = screen.getByRole("radio", { name: /TextExpander CSV/ });
+    expect(textExpander).toHaveAccessibleName(/do not open it in a spreadsheet/i);
+    const cheatsheet = screen.getByRole("radio", { name: /Cheatsheet CSV/ });
+    expect(cheatsheet).toHaveAccessibleName(/cannot be imported again/i);
+  });
 });

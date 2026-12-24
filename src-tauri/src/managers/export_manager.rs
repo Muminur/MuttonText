@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::managers::combo_storage::CURRENT_SCHEMA_VERSION;
 use crate::models::combo::Combo;
 use crate::models::group::Group;
 
@@ -24,7 +25,10 @@ pub enum ExportError {
 
 /// Internal structure for native JSON export.
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct MuttonTextFile {
+    /// The same as in `combos.json`. Exports up to version 0.6.3 do not have it.
+    schema_version: u32,
     combos: Vec<Combo>,
     groups: Vec<Group>,
 }
@@ -38,6 +42,7 @@ impl ExportManager {
         groups: &[Group],
     ) -> Result<String, ExportError> {
         let file = MuttonTextFile {
+            schema_version: CURRENT_SCHEMA_VERSION,
             combos: combos.to_vec(),
             groups: groups.to_vec(),
         };

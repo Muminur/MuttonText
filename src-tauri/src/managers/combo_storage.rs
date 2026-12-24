@@ -7,9 +7,12 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::models::combo::Combo;
+use crate::models::group::Group;
 use crate::models::library::ComboLibrary;
 
 use super::storage::StorageError;
@@ -52,10 +55,26 @@ impl ComboStorage {
     ///
     /// If the file does not exist, returns a default `ComboLibrary`.
     pub fn load(&self) -> Result<ComboLibrary, StorageError> {
-        Ok(self.file.load()?.unwrap_or_else(|| {
+        Ok(self.load_existing()?.unwrap_or_else(|| {
             tracing::info!("Combo library file not found, returning default");
             ComboLibrary::new("1.0")
         }))
+    }
+
+    /// Like `load`, but returns `None` if the file does not exist.
+    pub fn load_existing(&self) -> Result<Option<ComboLibrary>, StorageError> {
+        self.file.load_with(parse_library)
+    }
+
+    /// The combos and groups of the loaded file that could not be read, each with
+    /// the reason. The library does not have them.
+    pub fn left_out(&self) -> Vec<String> {
+        self.file.left_out()
+    }
+
+    /// Copies a file from which something was left out. Returns the copy's path.
+    pub fn keep_damaged_copy(&self) -> Result<PathBuf, StorageError> {
+        self.file.keep_damaged_copy()
     }
 
     /// The format version of the loaded file if it is newer than this build.
@@ -91,6 +110,54 @@ impl ComboStorage {
     pub fn save(&self, library: &ComboLibrary) -> Result<(), StorageError> {
         self.file.save(library)
     }
+}
+
+/// Reads a library. Combos and groups that cannot be read are left out, so that a
+/// single one does not cost all the others.
+fn parse_library(
+    json: Value,
+    left_out: &mut Vec<String>,
+) -> Result<ComboLibrary, serde_json::Error> {
+    let error = match ComboLibrary::deserialize(&json) {
+        Ok(library) => return Ok(library),
+        Err(e) => e,
+    };
+    let mut usable = json;
+    leave_out_unreadable::<Group>(usable.get_mut("groups"), "Group", "name", left_out);
+    let combos_before = left_out.len();
+    leave_out_unreadable::<Combo>(usable.get_mut("combos"), "Combo", "keyword", left_out);
+
+    let library: ComboLibrary = serde_json::from_value(usable)?;
+    if library.combos.is_empty() && left_out.len() > combos_before {
+        // Not a single combo is left. With an error, a backup is used instead.
+        return Err(error);
+    }
+    Ok(library)
+}
+
+/// Removes the entries of `list` that are not a `T` and describes them. `label`
+/// is the field that the user knows an entry by.
+fn leave_out_unreadable<T: DeserializeOwned>(
+    list: Option<&mut Value>,
+    kind: &str,
+    label: &str,
+    left_out: &mut Vec<String>,
+) {
+    let Some(entries) = list.and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut number = 0;
+    entries.retain(|entry| {
+        number += 1;
+        let Err(e) = T::deserialize(entry) else {
+            return true;
+        };
+        left_out.push(match entry[label].as_str() {
+            Some(name) => format!("{kind} '{name}': {e}"),
+            None => format!("{kind} {number}: {e}"),
+        });
+        false
+    });
 }
 
 /// Upgrades the `groups` and `combos` of a library or a backup.

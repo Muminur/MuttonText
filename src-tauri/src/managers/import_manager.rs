@@ -8,6 +8,8 @@ use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::managers::combo_storage::{migrate_combo_library, CURRENT_SCHEMA_VERSION};
+use crate::managers::versioned_file::schema_version;
 use crate::models::combo::{Combo, ComboBuilder};
 use crate::models::group::Group;
 use crate::models::matching::MatchingMode;
@@ -277,9 +279,16 @@ impl ImportManager {
         })
     }
 
-    /// Import from native MuttonText JSON format.
+    /// Import from native MuttonText JSON format: an export, `combos.json` or a
+    /// backup.
     pub fn import_muttontext_json(content: &str) -> Result<ParsedImport, ImportError> {
-        let file: MuttonTextFile = parse_json(content)?;
+        let invalid = |message: String| ImportError::InvalidJson(message);
+        let json: Value = parse_json(content)?;
+        let version = schema_version(json.get("metadata").unwrap_or(&json));
+        let json = migrate_combo_library(json, version, CURRENT_SCHEMA_VERSION)
+            .map_err(|e| invalid(e.to_string()))?;
+        let file: MuttonTextFile =
+            serde_json::from_value(json).map_err(|e| invalid(e.to_string()))?;
         let mut parsed = ParsedImport::default();
 
         for (i, value) in file.groups.into_iter().enumerate() {

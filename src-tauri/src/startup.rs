@@ -18,6 +18,7 @@ use crate::managers::preferences_storage::PreferencesStorage;
 use crate::managers::storage::{
     StorageError, BACKUPS_DIR_NAME, COMBOS_FILENAME, PREFERENCES_FILENAME,
 };
+use crate::managers::versioned_file::remove_old_temp_files;
 use crate::models::library::ComboLibrary;
 use crate::models::preferences::{PasteMethod, Preferences};
 
@@ -28,19 +29,26 @@ pub struct UserData {
     pub backups: BackupManager,
     /// Messages for the user about problems with the files.
     pub warnings: Vec<String>,
-    /// Whether a file could not be read. The first automatic backup is better
-    /// left until the user has seen what is left of the data.
+    /// Whether a file was missing or could not be read completely. The first
+    /// automatic backup is better left until the user has seen what is left of
+    /// the data.
     pub recovered: bool,
 }
 
 /// Opens the files in the data directory `dir`.
 ///
-/// A file that cannot be read is renamed, never deleted. The library is then
-/// restored from the newest backup that has combos in it; the preferences start
-/// with their defaults.
+/// - Single combos or preferences that are unusable are left out, and a copy of
+///   the original file is kept.
+/// - A file that is unusable as a whole is renamed, never deleted. The library is
+///   then restored from the newest backup that has combos in it; the preferences
+///   start with their defaults.
+/// - A file that cannot even be opened may be fine, so it is left alone. Nothing
+///   can be saved to it until the app is started again.
 pub fn open_user_data(dir: &Path) -> UserData {
     let mut warnings = Vec::new();
     let mut backups = BackupManager::new(dir.join(BACKUPS_DIR_NAME));
+    remove_old_temp_files(dir);
+    remove_old_temp_files(&backups.backup_dir);
     let (combos, library_is_intact) = open_library(dir, &backups, &mut warnings);
     let (preferences, preferences_are_intact) = open_preferences(dir, &backups, &mut warnings);
 
@@ -57,29 +65,53 @@ pub fn open_user_data(dir: &Path) -> UserData {
     }
 }
 
-/// Returns the library and whether its file was readable.
+/// Returns the library and whether its file was there and readable.
 fn open_library(
     dir: &Path,
     backups: &BackupManager,
     warnings: &mut Vec<String>,
 ) -> (ComboManager, bool) {
     let storage = ComboStorage::new(dir.join(COMBOS_FILENAME));
-    let error = match load_with_retries(|| storage.load()) {
-        Ok(library) => {
-            if let Some(version) = storage.newer_version() {
+    let empty = || ComboLibrary::new("1.0");
+    let error = match load_with_retries(|| storage.load_existing()) {
+        Ok(Some(library)) => {
+            let newer_version = storage.newer_version();
+            if let Some(version) = newer_version {
                 warnings.push(newer_version_warning(COMBOS_FILENAME, version));
+            }
+            let left_out = storage.left_out();
+            if !left_out.is_empty() {
+                let kept = newer_version.is_none().then(|| storage.keep_damaged_copy());
+                warnings.push(left_out_warning(COMBOS_FILENAME, &left_out, kept));
             }
             let mut manager = ComboManager::with_library(library, storage);
             if let Err(e) = manager.save_repairs() {
                 warnings.push(format!("The combo library cannot be saved: {e}"));
             }
+            return (manager, left_out.is_empty());
+        }
+        Ok(None) => {
+            // Normally the first start. But if there are backups, the library has
+            // been lost, perhaps because an earlier recovery could not be saved.
+            let mut manager = ComboManager::with_library(empty(), storage);
+            if let Some(outcome) = restore_newest_backup(&mut manager, backups) {
+                warnings.push(format!("The combo library is missing. {outcome}"));
+                return (manager, false);
+            }
+            if let Err(e) = manager.save_repairs() {
+                warnings.push(format!("The combo library cannot be saved: {e}"));
+            }
             return (manager, true);
+        }
+        Err(e @ StorageError::Io(_)) => {
+            warnings.push(unopened_warning(COMBOS_FILENAME, &e, "Your combos"));
+            return (ComboManager::with_library(empty(), storage), false);
         }
         Err(e) => e,
     };
 
     let kept = describe_kept_file(storage.move_aside());
-    let mut manager = ComboManager::with_library(ComboLibrary::new("1.0"), storage);
+    let mut manager = ComboManager::with_library(empty(), storage);
     let outcome = restore_newest_backup(&mut manager, backups).unwrap_or_else(|| {
         let saved = manager.save_repairs();
         let problem = saved.err().map(|e| format!(" It cannot be saved: {e}"));
@@ -133,12 +165,36 @@ fn open_preferences(
     let storage = PreferencesStorage::new(dir.join(PREFERENCES_FILENAME));
     let error = match load_with_retries(|| storage.load()) {
         Ok(preferences) => {
-            if let Some(version) = storage.newer_version() {
+            let newer_version = storage.newer_version();
+            if let Some(version) = newer_version {
                 warnings.push(newer_version_warning(PREFERENCES_FILENAME, version));
             }
+            let left_out = storage.left_out();
+            if left_out.is_empty() {
+                let manager = PreferencesManager::with_preferences(preferences, storage);
+                return (manager, true);
+            }
+            let kept = newer_version.is_none().then(|| storage.keep_damaged_copy());
+            warnings.push(left_out_warning(PREFERENCES_FILENAME, &left_out, kept));
+            let manager = PreferencesManager::with_preferences(preferences, storage);
+            // A file of a newer version stays complete until the first real change.
+            if newer_version.is_none() {
+                if let Err(e) = manager.save() {
+                    warnings.push(format!("The preferences cannot be saved: {e}"));
+                }
+            }
+            return (manager, false);
+        }
+        Err(e @ StorageError::Io(_)) => {
+            warnings.push(unopened_warning(
+                PREFERENCES_FILENAME,
+                &e,
+                "Your preferences, including the excluded applications,",
+            ));
+            let defaults = Preferences::default();
             return (
-                PreferencesManager::with_preferences(preferences, storage),
-                true,
+                PreferencesManager::with_preferences(defaults, storage),
+                false,
             );
         }
         Err(e) => e,
@@ -164,7 +220,7 @@ fn open_preferences(
         .unwrap_or_default();
     warnings.push(format!(
         "The preferences could not be read ({error}). {kept} \
-         The default preferences are used now.{problem}"
+         The default preferences are used now, without any excluded applications.{problem}"
     ));
     (manager, false)
 }
@@ -190,6 +246,35 @@ fn describe_kept_file(moved: Result<PathBuf, StorageError>) -> String {
              has been moved or repaired."
         ),
     }
+}
+
+/// `left_out` describes the unusable parts, `kept` is the copy of the file, if one
+/// was made.
+fn left_out_warning(
+    file: &str,
+    left_out: &[String],
+    kept: Option<Result<PathBuf, StorageError>>,
+) -> String {
+    const MAX_DETAILS: usize = 3;
+    let mut details = left_out[..left_out.len().min(MAX_DETAILS)].join("; ");
+    if left_out.len() > MAX_DETAILS {
+        details += &format!("; and {} more", left_out.len() - MAX_DETAILS);
+    }
+    let kept = match kept {
+        Some(Ok(path)) => format!(" The original file was kept as {}.", path.display()),
+        Some(Err(e)) => format!(" The original file could not be copied ({e})."),
+        None => String::new(),
+    };
+    format!("Parts of {file} could not be read and were left out ({details}).{kept}")
+}
+
+/// `content` is what the user misses, in the plural.
+fn unopened_warning(file: &str, error: &StorageError, content: &str) -> String {
+    format!(
+        "{file} could not be opened ({error}). It has not been changed. {content} are not \
+         available and changes cannot be saved until the file can be opened again and \
+         MuttonText has been restarted."
+    )
 }
 
 fn newer_version_warning(file: &str, version: u32) -> String {
@@ -454,6 +539,146 @@ mod tests {
         assert_eq!(fs::read(&blocker).unwrap(), b"not a directory");
     }
 
+    /// Replaces the file by a directory, which stands for a file that exists but
+    /// cannot be opened. Unlike permissions, this works the same everywhere.
+    fn make_unreadable(path: &Path) {
+        let _ = fs::remove_file(path);
+        fs::create_dir(path).unwrap();
+    }
+
+    /// How many files and directories have names that start with `prefix`.
+    fn files_named(dir: &TempDir, prefix: &str) -> usize {
+        let entries = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap());
+        entries
+            .filter(|e| e.file_name().to_string_lossy().starts_with(prefix))
+            .count()
+    }
+
+    #[test]
+    fn test_library_that_cannot_be_opened_is_not_touched() {
+        let healthy = include_bytes!("../tests/fixtures/combos-0.6.3.json");
+        let dir = tempfile::tempdir().unwrap();
+        back_up(&dir, &["outdated"]);
+        let path = dir.path().join("combos.json");
+        make_unreadable(&path);
+
+        let mut data = open_user_data(dir.path());
+
+        assert!(path.is_dir(), "it must not be moved");
+        assert_eq!(files_named(&dir, "combos.json"), 1);
+        assert!(data.recovered);
+        assert_eq!(data.warnings.len(), 1, "{:?}", data.warnings);
+        assert!(data.warnings[0].contains("has not been changed"));
+
+        // It works again while the app is running, with everything still in it.
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, healthy).unwrap();
+        let error = data.combos.create_group("Work".into(), "".into());
+        assert!(error.is_err());
+        assert_eq!(fs::read(&path).unwrap(), healthy);
+
+        let data = open_user_data(dir.path());
+        assert_eq!(data.warnings, Vec::<String>::new());
+        assert_eq!(keywords(&data), ["sig", ";addr", "mtg", "agenda"]);
+    }
+
+    #[test]
+    fn test_preferences_that_cannot_be_opened_are_not_touched() {
+        let healthy = include_bytes!("../tests/fixtures/preferences-0.6.3.json");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.json");
+        make_unreadable(&path);
+
+        let mut data = open_user_data(dir.path());
+
+        assert!(path.is_dir(), "it must not be moved");
+        assert_eq!(files_named(&dir, "preferences.json"), 1);
+        assert!(data.recovered);
+        assert_eq!(data.warnings.len(), 1, "{:?}", data.warnings);
+        assert!(data.warnings[0].contains("has not been changed"));
+        assert!(data.warnings[0].contains("excluded applications"));
+
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, healthy).unwrap();
+        assert!(data.preferences.add_excluded_app("app".into()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), healthy);
+    }
+
+    #[test]
+    fn test_missing_library_is_restored_from_a_backup() {
+        // For example, the disk was full when a damaged library was replaced.
+        // Without this, the next start would look like the very first one.
+        let dir = tempfile::tempdir().unwrap();
+        back_up(&dir, &["first", "second"]);
+
+        let data = open_user_data(dir.path());
+
+        assert_eq!(keywords(&data), ["first", "second"]);
+        assert!(data.recovered);
+        assert_eq!(data.warnings.len(), 1, "{:?}", data.warnings);
+        assert!(data.warnings[0].contains("missing"), "{:?}", data.warnings);
+        assert!(!open_user_data(dir.path()).recovered);
+    }
+
+    #[test]
+    fn test_unusable_preference_does_not_reset_the_others() {
+        // For example, a theme that only a newer version has.
+        let original = br#"{ "theme": "sepia", "maxBackups": 50, "excludedApps": ["keepassxc"] }"#;
+        let dir = dir_with(&[("preferences.json", original)]);
+
+        let data = open_user_data(dir.path());
+
+        let expected = Preferences {
+            max_backups: 50,
+            excluded_apps: vec!["keepassxc".into()],
+            ..Default::default()
+        };
+        assert_eq!(*data.preferences.get(), expected);
+        assert_eq!(files(&dir, "preferences.json.corrupt-"), [original]);
+        assert_eq!(data.warnings.len(), 1, "{:?}", data.warnings);
+        for part in ["theme", "preferences.json.corrupt-"] {
+            assert!(data.warnings[0].contains(part), "{:?}", data.warnings);
+        }
+
+        let data = open_user_data(dir.path());
+        assert_eq!(*data.preferences.get(), expected);
+        assert_eq!(data.warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_unreadable_combo_does_not_cost_the_others() {
+        let fixture = include_str!("../tests/fixtures/combos-0.6.3.json");
+        let mut json: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        json["combos"][1]["matchingMode"] = "regex".into();
+        let original = json.to_string();
+        let dir = dir_with(&[("combos.json", original.as_bytes())]);
+        back_up(&dir, &["outdated"]);
+
+        let data = open_user_data(dir.path());
+
+        assert_eq!(keywords(&data), ["sig", "mtg", "agenda"]);
+        assert_eq!(files(&dir, "combos.json.corrupt-"), [original.as_bytes()]);
+        assert!(data.recovered);
+        assert_eq!(data.warnings.len(), 1, "{:?}", data.warnings);
+        for part in [";addr", "combos.json.corrupt-"] {
+            assert!(data.warnings[0].contains(part), "{:?}", data.warnings);
+        }
+
+        let data = open_user_data(dir.path());
+        assert_eq!(keywords(&data), ["sig", "mtg", "agenda"]);
+        assert_eq!(data.warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn test_library_without_any_readable_combo_is_replaced_by_the_backup() {
+        let json = r#"{ "groups": [], "combos": [{ "keyword": "sig" }, 7] }"#;
+        let dir = dir_with(&[("combos.json", json.as_bytes())]);
+        back_up(&dir, &["good"]);
+        let data = open_user_data(dir.path());
+        assert_eq!(keywords(&data), ["good"]);
+        assert_eq!(files(&dir, "combos.json.corrupt-"), [json.as_bytes()]);
+    }
+
     // ── Files of a newer version ────────────────────────────────
 
     #[test]
@@ -487,6 +712,43 @@ mod tests {
         let id = data.combos.get_all_combos()[0].id;
         data.combos.toggle_combo(id).unwrap();
         data.combos.toggle_combo(id).unwrap();
+        data.preferences.reset_to_defaults().unwrap();
+        assert_eq!(files(&dir, "combos.json.v99"), [combos.as_bytes()]);
+        assert_eq!(files(&dir, "preferences.json.v98"), [prefs.as_bytes()]);
+    }
+
+    #[test]
+    fn test_unusable_parts_of_a_newer_version_wait_for_the_first_change() {
+        // Someone tries an older version for a moment. Going back to the newer
+        // one must not cost them what only that version can read.
+        let fixture = include_str!("../tests/fixtures/combos-0.6.3.json");
+        let mut json: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        json["schemaVersion"] = 99.into();
+        json["groups"][0]["isDefault"] = true.into();
+        json["combos"][1]["matchingMode"] = "regex".into();
+        let combos = json.to_string();
+        let prefs = r#"{ "schemaVersion": 98, "theme": "sepia", "maxBackups": 50 }"#;
+        let dir = dir_with(&[
+            ("combos.json", combos.as_bytes()),
+            ("preferences.json", prefs.as_bytes()),
+        ]);
+
+        for _ in 0..2 {
+            let data = open_user_data(dir.path());
+            assert_eq!(keywords(&data), ["sig", "mtg", "agenda"]);
+            assert_eq!(data.preferences.get().max_backups, 50);
+            for part in [";addr", "theme"] {
+                let found = data.warnings.iter().any(|w| w.contains(part));
+                assert!(found, "{:?}", data.warnings);
+            }
+            assert_eq!(files(&dir, "combos.json"), [combos.as_bytes()]);
+            assert_eq!(files(&dir, "preferences.json"), [prefs.as_bytes()]);
+        }
+
+        let mut data = open_user_data(dir.path());
+        data.combos
+            .create_group("Work 2".into(), "".into())
+            .unwrap();
         data.preferences.reset_to_defaults().unwrap();
         assert_eq!(files(&dir, "combos.json.v99"), [combos.as_bytes()]);
         assert_eq!(files(&dir, "preferences.json.v98"), [prefs.as_bytes()]);

@@ -23,6 +23,9 @@ interface GroupState {
   reorderGroups: (groups: Group[]) => void;
 }
 
+/** Shows a message above the combo list, because the sidebar has no place for it. */
+const setActionError = (message: string | null) => useComboStore.getState().setActionError(message);
+
 /** Loads everything that an operation on a whole group may have changed. */
 const reloadLibrary = () =>
   Promise.all([useGroupStore.getState().loadGroups(), useComboStore.getState().loadCombos()]);
@@ -83,6 +86,7 @@ export const useGroupStore = create<GroupState>((set) => ({
   // Delete a group; its combos move to the default group
   deleteGroup: async (id) => {
     set({ error: null });
+    setActionError(null);
     try {
       await api.deleteGroup(id);
       set((state) => ({
@@ -92,6 +96,7 @@ export const useGroupStore = create<GroupState>((set) => ({
       await reloadLibrary();
     } catch (error) {
       set({ error: getErrorMessage(error) });
+      setActionError(getErrorMessage(error));
       throw error;
     }
   },
@@ -99,6 +104,7 @@ export const useGroupStore = create<GroupState>((set) => ({
   // Toggle a group's enabled state
   toggleGroup: async (id) => {
     set({ error: null });
+    setActionError(null);
     try {
       const newEnabledState = await api.toggleGroup(id);
       set((state) => ({
@@ -110,6 +116,7 @@ export const useGroupStore = create<GroupState>((set) => ({
       return newEnabledState;
     } catch (error) {
       set({ error: getErrorMessage(error) });
+      setActionError(getErrorMessage(error));
       throw error;
     }
   },

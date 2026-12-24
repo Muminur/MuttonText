@@ -26,11 +26,14 @@ use crate::managers::preferences_manager::{PreferencesError, PreferencesManager}
 use super::engine_commands::EngineState;
 use super::error::CommandError;
 
-pub(super) fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, CommandError> {
-    mutex.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Internal state is unavailable after an earlier error; please restart the app"
-            .to_string(),
+/// Locks a mutex, even if an earlier command panicked while it had it. That is
+/// safe here: a manager only takes over a change after saving it, so it still has
+/// the state from before the failed command.
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| {
+        tracing::error!("Continuing after a panic in an earlier command");
+        mutex.clear_poison();
+        poisoned.into_inner()
     })
 }
 
@@ -48,7 +51,7 @@ impl AppState {
 
     /// Looks at the library.
     pub fn read<T>(&self, read: impl FnOnce(&ComboManager) -> T) -> Result<T, CommandError> {
-        Ok(read(&*lock(&self.combo_manager)?))
+        Ok(read(&lock(&self.combo_manager)))
     }
 
     /// Changes the library and updates the engine.
@@ -69,12 +72,12 @@ impl AppState {
         engine: &EngineState,
         change: impl FnOnce(&mut ComboManager) -> Result<T, ComboManagerError>,
     ) -> Result<(T, Result<(), CommandError>), CommandError> {
-        let value = change(&mut *lock(&self.combo_manager)?)?;
+        let value = change(&mut lock(&self.combo_manager))?;
         Ok((value, self.update_engine(engine)))
     }
 
     fn update_engine(&self, engine: &EngineState) -> Result<(), CommandError> {
-        let engine = lock(&engine.engine)?;
+        let engine = lock(&engine.engine);
         let combos = self.read(|manager| manager.active_combos())?;
         engine.load_combos(&combos).map_err(|e| CommandError {
             code: "ENGINE_ERROR".to_string(),
@@ -99,7 +102,7 @@ impl PreferencesState {
 
     /// Looks at the preferences.
     pub fn read<T>(&self, read: impl FnOnce(&PreferencesManager) -> T) -> Result<T, CommandError> {
-        Ok(read(&*lock(&self.preferences_manager)?))
+        Ok(read(&lock(&self.preferences_manager)))
     }
 
     /// Changes the preferences and applies them to the engine. If the engine
@@ -109,8 +112,8 @@ impl PreferencesState {
         engine: &EngineState,
         change: impl FnOnce(&mut PreferencesManager) -> Result<T, PreferencesError>,
     ) -> Result<T, CommandError> {
-        let engine = lock(&engine.engine)?;
-        let mut manager = lock(&self.preferences_manager)?;
+        let engine = lock(&engine.engine);
+        let mut manager = lock(&self.preferences_manager);
         let before = manager.get().clone();
         let value = change(&mut manager)?;
         let after = manager.get().clone();
@@ -118,7 +121,7 @@ impl PreferencesState {
 
         if let Err(e) = engine.apply_preferences(&after) {
             // Nobody else can have changed them: that takes the engine mutex.
-            if let Err(e) = lock(&self.preferences_manager)?.save_and_use(before.clone()) {
+            if let Err(e) = lock(&self.preferences_manager).save_and_use(before.clone()) {
                 tracing::error!("Failed to undo a change to the preferences: {}", e);
             }
             // In case only a part has been applied.
@@ -379,6 +382,27 @@ mod tests {
     }
 
     #[test]
+    fn test_a_panic_during_a_change_does_not_block_later_ones() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        let (t, ids) = sample_app();
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            t.change(|_| -> Result<(), ComboManagerError> { panic!("on purpose") })
+        }));
+        assert!(panicked.is_err());
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            // This one also holds the engine mutex.
+            t.change_prefs(|_| -> Result<(), PreferencesError> { panic!("on purpose") })
+        }));
+        assert!(panicked.is_err());
+
+        assert_eq!(t.keywords(), ["sig", "off", "job", "old"]);
+        t.change(|m| m.delete_combo(ids.sig)).unwrap();
+        t.change_prefs(|m| m.add_excluded_app("keepass".into()))
+            .unwrap();
+        assert_eq!(expanding(&t), ["job"]);
+    }
+
+    #[test]
     fn test_invalid_preferences_do_not_reach_the_engine() {
         let (t, _) = sample_app();
         let invalid = Preferences {
@@ -400,9 +424,14 @@ mod tests {
         std::thread::scope(|scope| {
             let change = scope.spawn(|| t.change(|m| m.delete_combo(ids.sig)));
             let prefs = scope.spawn(|| t.change_prefs(|m| m.reset_to_defaults()));
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            // The change is visible as soon as it is saved, although the engine
+            // does not have it yet.
+            let start = std::time::Instant::now();
+            while t.keywords() != ["off", "job", "old"] {
+                assert!(start.elapsed().as_secs() < 30, "the change is not saved");
+                std::thread::yield_now();
+            }
             assert!(!change.is_finished() && !prefs.is_finished());
-            assert_eq!(t.keywords(), ["off", "job", "old"]);
             assert!(t.prefs.read(|m| m.get().enabled).unwrap());
             drop(engine);
         });

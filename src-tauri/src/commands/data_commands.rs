@@ -146,7 +146,7 @@ fn back_up_now(
     backup: &BackupState,
 ) -> Result<BackupInfo, CommandError> {
     let (combos, groups, preferences) = current_state(app, prefs)?;
-    let manager = lock(&backup.backup_manager)?;
+    let manager = lock(&backup.backup_manager);
     Ok(manager.back_up_and_prune(&combos, &groups, &preferences, None)?)
 }
 
@@ -161,7 +161,7 @@ fn restore_into_library(
 ) -> Result<RestoreResult, CommandError> {
     let (combos, groups, preferences) = current_state(app, prefs)?;
     let data = {
-        let manager = lock(&backup.backup_manager)?;
+        let manager = lock(&backup.backup_manager);
         let data = manager.restore_backup(backup_id)?;
         // Nothing is replaced unless this works.
         manager.back_up_and_prune(&combos, &groups, &preferences, Some(backup_id))?;
@@ -215,7 +215,7 @@ fn run_auto_backup(
     backup: &BackupState,
 ) -> Result<Option<BackupInfo>, CommandError> {
     let (combos, groups, preferences) = current_state(app, prefs)?;
-    let manager = lock(&backup.backup_manager)?;
+    let manager = lock(&backup.backup_manager);
     Ok(manager.auto_backup_if_due(&combos, &groups, &preferences, Utc::now())?)
 }
 
@@ -338,14 +338,7 @@ pub fn restore_backup(
 pub fn list_backups(
     backup_state: tauri::State<'_, BackupState>,
 ) -> Result<Vec<BackupInfo>, CommandError> {
-    let backup_mgr = backup_state
-        .backup_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "INTERNAL_ERROR".to_string(),
-            message: "Lock poisoned".to_string(),
-        })?;
-    Ok(backup_mgr.list_backups()?)
+    Ok(lock(&backup_state.backup_manager).list_backups()?)
 }
 
 /// Delete a backup by ID.
@@ -354,14 +347,7 @@ pub fn delete_backup(
     backup_state: tauri::State<'_, BackupState>,
     backup_id: String,
 ) -> Result<(), CommandError> {
-    let backup_mgr = backup_state
-        .backup_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "INTERNAL_ERROR".to_string(),
-            message: "Lock poisoned".to_string(),
-        })?;
-    Ok(backup_mgr.delete_backup(&backup_id)?)
+    Ok(lock(&backup_state.backup_manager).delete_backup(&backup_id)?)
 }
 
 /// Check for available updates given latest version info.
@@ -681,6 +667,38 @@ mod tests {
             let renamed = (option == "rename").then_some("new");
             assert_eq!(t.expand("sig2", None).as_deref(), renamed, "{option}");
         }
+    }
+
+    #[test]
+    fn test_import_of_disabled_groups() {
+        // Version 0.6.3 switched the combos off together with their group. Only
+        // the format version in the file tells its exports from newer ones.
+        let mut old: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/combos-0.6.3.json")).unwrap();
+        old.as_object_mut().unwrap().remove("schemaVersion");
+        let enabled = |json: &str| -> Vec<bool> {
+            let t = TestApp::new();
+            let parsed = parse_import(json, "auto").unwrap();
+            import_into_library(&t.app, &t.engine, parsed, ConflictResolution::Skip).unwrap();
+            t.library().0.iter().map(|c| c.enabled).collect()
+        };
+        assert_eq!(enabled(&old.to_string()), [true, false, true, true]);
+
+        let t = TestApp::new();
+        let off = t.add_combo("off", "text");
+        t.change(|m| m.toggle_combo(off.id)).unwrap();
+        t.change(|m| {
+            let work = m.create_group("Work".into(), "".into())?.id;
+            m.move_combo_to_group(off.id, work)?;
+            m.toggle_group(work)
+        })
+        .unwrap();
+        let (combos, groups) = t.library();
+        let export = ExportManager::export_muttontext_json(&combos, &groups).unwrap();
+        assert_eq!(enabled(&export), [false]);
+        // A backup file is accepted as well and has its version in the metadata.
+        let backup = std::fs::read_to_string(t.back_up().path).unwrap();
+        assert_eq!(enabled(&backup), [false]);
     }
 
     #[test]
