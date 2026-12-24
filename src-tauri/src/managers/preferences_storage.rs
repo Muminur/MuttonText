@@ -1,99 +1,56 @@
-//! Persistence for user preferences.
-//!
-//! Reads and writes `preferences.json` with atomic writes, file locking,
-//! and schema version migration support.
+//! Persistence for user preferences in `preferences.json`.
 
-use std::fs::{self, File};
-use std::io::Write;
 use std::path::PathBuf;
 
 use serde_json::Value;
-use tracing;
 
-use crate::models::preferences::Preferences;
+use crate::models::preferences::{normalize_excluded_apps, Preferences};
 
 use super::storage::StorageError;
+use super::versioned_file::VersionedFile;
 
 /// Current schema version for the preferences on-disk format.
 const CURRENT_SCHEMA_VERSION: u32 = 1;
 
-/// Key used in the JSON envelope for schema version.
-const SCHEMA_VERSION_KEY: &str = "schemaVersion";
-
 /// Manages loading and saving user preferences to disk.
 pub struct PreferencesStorage {
-    path: PathBuf,
+    file: VersionedFile,
 }
 
 impl PreferencesStorage {
     /// Creates a new `PreferencesStorage` that reads from and writes to `path`.
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            file: VersionedFile::new(path, CURRENT_SCHEMA_VERSION, migrate_preferences_step),
+        }
     }
 
-    /// Loads preferences from disk.
+    /// Loads preferences from disk, upgrading older formats.
     ///
     /// If the file does not exist, returns `Preferences::default()`.
-    /// Acquires a shared file lock during the read.
-    /// Performs schema migration if the on-disk version is older.
     pub fn load(&self) -> Result<Preferences, StorageError> {
-        if !self.path.exists() {
-            tracing::info!("Preferences file not found, returning defaults");
-            return Ok(Preferences::default());
-        }
-
-        let file = File::open(&self.path)?;
-        fs2::FileExt::lock_shared(&file).map_err(|_| StorageError::FileLocked)?;
-
-        let content = fs::read_to_string(&self.path)?;
-        drop(file);
-
-        let mut json_value: Value = serde_json::from_str(&content)?;
-        let on_disk_version = json_value
-            .get(SCHEMA_VERSION_KEY)
-            .and_then(|v| v.as_u64())
-            .unwrap_or(1) as u32;
-
-        if on_disk_version < CURRENT_SCHEMA_VERSION {
-            tracing::info!(
-                from = on_disk_version,
-                to = CURRENT_SCHEMA_VERSION,
-                "Migrating preferences schema"
-            );
-            json_value = migrate_preferences(json_value, on_disk_version, CURRENT_SCHEMA_VERSION)?;
-        }
-
-        let prefs: Preferences = serde_json::from_value(json_value)?;
-        Ok(prefs)
+        let mut preferences = self.file.load()?.unwrap_or_else(|| {
+            tracing::info!("Preferences file not found, using defaults");
+            Preferences::default()
+        });
+        preferences.excluded_apps = normalize_excluded_apps(preferences.excluded_apps);
+        Ok(preferences)
     }
 
-    /// Saves preferences to disk.
-    ///
-    /// Performs an atomic write: writes to a temporary file, fsyncs, then renames.
-    /// Embeds the current schema version in the output JSON.
+    /// The format version of the loaded file if it is newer than this build.
+    pub fn newer_version(&self) -> Option<u32> {
+        self.file.newer_version()
+    }
+
+    /// Renames a file that cannot be read. Returns its new path.
+    pub fn move_aside(&self) -> Result<PathBuf, StorageError> {
+        self.file.move_aside()
+    }
+
+    /// Saves preferences to disk atomically.
     pub fn save(&self, prefs: &Preferences) -> Result<(), StorageError> {
-        let mut json_value = serde_json::to_value(prefs)?;
-        if let Some(obj) = json_value.as_object_mut() {
-            obj.insert(
-                SCHEMA_VERSION_KEY.to_string(),
-                Value::Number(CURRENT_SCHEMA_VERSION.into()),
-            );
-        }
-
-        let json_string = serde_json::to_string_pretty(&json_value)?;
-        atomic_write(&self.path, json_string.as_bytes())?;
-        Ok(())
+        self.file.save(prefs)
     }
-}
-
-/// Migrates a preferences JSON value from one schema version to another.
-pub fn migrate_preferences(mut value: Value, from: u32, to: u32) -> Result<Value, StorageError> {
-    let mut current = from;
-    while current < to {
-        value = migrate_preferences_step(value, current)?;
-        current += 1;
-    }
-    Ok(value)
 }
 
 /// Performs a single preferences migration step.
@@ -106,31 +63,11 @@ fn migrate_preferences_step(_value: Value, version: u32) -> Result<Value, Storag
     )))
 }
 
-/// Writes data to a file atomically (same implementation as combo_storage).
-fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), StorageError> {
-    let tmp_path = path.with_extension("tmp");
-
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    {
-        let file = File::create(&tmp_path)?;
-        fs2::FileExt::lock_exclusive(&file).map_err(|_| StorageError::FileLocked)?;
-
-        let mut writer = std::io::BufWriter::new(&file);
-        writer.write_all(data)?;
-        writer.flush()?;
-        file.sync_all()?;
-    }
-
-    fs::rename(&tmp_path, path)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::managers::versioned_file::SCHEMA_VERSION_KEY;
+    use std::fs;
 
     #[test]
     fn test_save_and_load_roundtrip() {
@@ -227,10 +164,30 @@ mod tests {
     }
 
     #[test]
-    fn test_migrate_preferences_no_op_when_equal() {
-        let value = serde_json::json!({"enabled": true});
-        let result = migrate_preferences(value.clone(), 1, 1);
-        assert!(result.is_ok());
-        assert_eq!(result.unwrap(), value);
+    fn test_load_ignores_blank_and_duplicate_excluded_apps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("preferences.json");
+        fs::write(&path, r#"{ "excludedApps": ["", " ", "Code ", "code"] }"#).unwrap();
+        let loaded = PreferencesStorage::new(path).load().unwrap();
+        assert_eq!(loaded.excluded_apps, ["Code"]);
+    }
+
+    #[test]
+    fn test_load_file_of_version_0_6_3() {
+        // Written without a schema version.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("preferences.json");
+        let json = include_str!("../../tests/fixtures/preferences-0.6.3.json");
+        fs::write(&path, json).unwrap();
+        let storage = PreferencesStorage::new(path);
+
+        let loaded = storage.load().unwrap();
+
+        assert_eq!(loaded.max_backups, 50);
+        assert_eq!(loaded.excluded_apps, ["keepassxc"]);
+        storage.save(&loaded).unwrap();
+        assert_eq!(storage.load().unwrap(), loaded);
+        // The format is unchanged, so there is no copy.
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
 }

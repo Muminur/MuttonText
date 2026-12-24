@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-use crate::managers::combo_storage::atomic_write;
+use crate::managers::combo_storage::{migrate_combo_library, CURRENT_SCHEMA_VERSION};
 use crate::managers::storage::StorageError;
+use crate::managers::versioned_file::{atomic_write, schema_version};
 use crate::models::combo::Combo;
 use crate::models::group::Group;
 use crate::models::preferences::Preferences;
@@ -44,8 +45,16 @@ pub struct BackupInfo {
 #[serde(rename_all = "camelCase")]
 pub struct BackupMetadata {
     pub version: String,
+    /// Format of the combos and groups, the same as in `combos.json`. Backups up
+    /// to version 0.6.3 do not have it.
+    #[serde(default = "first_schema_version")]
+    pub schema_version: u32,
     pub created_at: DateTime<Utc>,
     pub app_version: String,
+}
+
+fn first_schema_version() -> u32 {
+    1
 }
 
 /// Full backup data including metadata.
@@ -90,11 +99,21 @@ struct BackupFile {
 /// Manages backup creation, restoration, and retention.
 pub struct BackupManager {
     pub backup_dir: PathBuf,
+    keeps_all_backups: bool,
 }
 
 impl BackupManager {
     pub fn new(backup_dir: PathBuf) -> Self {
-        Self { backup_dir }
+        Self {
+            backup_dir,
+            keeps_all_backups: false,
+        }
+    }
+
+    /// Stops removing old backups until the app is restarted. Used after user
+    /// data was lost, when an old backup may be the only good copy.
+    pub fn keep_all_backups(&mut self) {
+        self.keeps_all_backups = true;
     }
 
     /// Backs up everything the user would miss, then removes the oldest backups
@@ -111,6 +130,9 @@ impl BackupManager {
         let prefs_json = serde_json::to_value(preferences)
             .map_err(|e| BackupError::Serialization(e.to_string()))?;
         let info = self.create_backup(combos, groups, &prefs_json)?;
+        if self.keeps_all_backups {
+            return Ok(info);
+        }
 
         let kept = [info.id.as_str(), keep.unwrap_or_default()];
         if let Err(e) = self.prune(preferences.max_backups, &kept) {
@@ -160,6 +182,7 @@ impl BackupManager {
         let data = BackupData {
             metadata: BackupMetadata {
                 version: "1.0".to_string(),
+                schema_version: CURRENT_SCHEMA_VERSION,
                 created_at: now,
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
             },
@@ -322,8 +345,13 @@ impl BackupManager {
 }
 
 fn read_backup(path: &Path) -> Result<BackupData, BackupError> {
-    let bytes = std::fs::read(path)?;
-    serde_json::from_slice(&bytes).map_err(|e| BackupError::InvalidBackup(e.to_string()))
+    let invalid = |message: String| BackupError::InvalidBackup(message);
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path)?).map_err(|e| invalid(e.to_string()))?;
+    let version = schema_version(&json["metadata"]);
+    let json = migrate_combo_library(json, version, CURRENT_SCHEMA_VERSION)
+        .map_err(|e| invalid(e.to_string()))?;
+    serde_json::from_value(json).map_err(|e| invalid(e.to_string()))
 }
 
 /// Decides whether an automatic backup should be made at `now`.
@@ -503,6 +531,63 @@ mod tests {
     }
 
     #[test]
+    fn test_no_backup_is_removed_after_a_recovery() {
+        let dir = TempDir::new().unwrap();
+        let mut mgr = make_manager(&dir);
+        let old: Vec<_> = (0..3).map(|_| back_up(&mgr, &prefs_keeping(10))).collect();
+        mgr.keep_all_backups();
+        let new = back_up(&mgr, &prefs_keeping(1));
+        assert_eq!(
+            ids(&mgr),
+            [&new.id, &old[2].id, &old[1].id, &old[0].id].map(String::clone)
+        );
+    }
+
+    // ── Format version ───────────────────────────────────────────
+
+    #[test]
+    fn test_backup_of_version_0_6_3_gets_the_combo_flags_back() {
+        // Backups had no format version then, see `migrate_combo_library`.
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let mut json: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/combos-0.6.3.json")).unwrap();
+        json.as_object_mut().unwrap().remove("schemaVersion");
+        json["metadata"] = serde_json::json!({
+            "version": "1.0", "createdAt": "2026-02-01T10:00:00Z", "appVersion": "0.6.3",
+        });
+        std::fs::write(mgr.path_of("old"), json.to_string()).unwrap();
+
+        let data = mgr.restore_backup("old").unwrap();
+
+        let enabled: Vec<bool> = data.combos.iter().map(|c| c.enabled).collect();
+        assert_eq!(enabled, [true, false, true, true]);
+        assert!(!data.groups[1].enabled);
+        assert_eq!(mgr.list_backups().unwrap()[0].combo_count, 4);
+    }
+
+    #[test]
+    fn test_new_backup_keeps_the_flags_of_combos_in_disabled_groups() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let mut groups = sample_groups();
+        groups[0].enabled = false;
+        let mut combos = sample_combos();
+        combos[0].group_id = groups[0].id;
+        combos[0].enabled = false;
+
+        let info = mgr
+            .create_backup(&combos, &groups, &serde_json::json!({}))
+            .unwrap();
+
+        let data = mgr.restore_backup(&info.id).unwrap();
+        assert_eq!((data.combos, data.groups), (combos, groups));
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(info.path).unwrap()).unwrap();
+        assert_eq!(json["metadata"]["schemaVersion"], 2);
+    }
+
+    #[test]
     fn test_back_up_and_prune_leaves_unreadable_files_alone() {
         let dir = TempDir::new().unwrap();
         let mgr = make_manager(&dir);
@@ -566,6 +651,7 @@ mod tests {
         BackupData {
             metadata: BackupMetadata {
                 version: "1.0".to_string(),
+                schema_version: 1,
                 created_at: Utc::now(),
                 app_version: "0.6.3".to_string(),
             },

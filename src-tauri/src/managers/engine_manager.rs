@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 use crate::managers::{
-    clipboard_manager::{ArboardProvider, ClipboardManager},
+    clipboard_manager::{ArboardProvider, ClipboardError, ClipboardManager},
     expansion_pipeline::ExpansionPipeline,
     input_manager::InputManager,
 };
@@ -45,6 +45,32 @@ pub enum EngineError {
 
     #[error("Lock acquisition failed")]
     LockError,
+
+    #[error(transparent)]
+    Clipboard(#[from] ClipboardError),
+}
+
+/// Opens the system clipboard. Tests use another function.
+type ConnectClipboard = fn() -> Result<ClipboardManager<ArboardProvider>, ClipboardError>;
+
+/// The system clipboard, opened when it is first needed.
+///
+/// Opening fails while there is no display, for example during login. Once it
+/// is open it is kept: on Linux the program that owns the clipboard has to stay
+/// connected for others to be able to paste.
+struct SystemClipboard {
+    connect: ConnectClipboard,
+    manager: Option<ClipboardManager<ArboardProvider>>,
+}
+
+impl SystemClipboard {
+    /// Returns the clipboard, trying to open it if that has not worked yet.
+    fn get(&mut self) -> Result<&mut ClipboardManager<ArboardProvider>, ClipboardError> {
+        match &mut self.manager {
+            Some(manager) => Ok(manager),
+            empty => Ok(empty.insert((self.connect)()?)),
+        }
+    }
 }
 
 /// Current state of the expansion engine.
@@ -62,7 +88,7 @@ pub enum EngineStatus {
 struct EngineInner {
     input_manager: InputManager,
     expansion_pipeline: ExpansionPipeline,
-    clipboard: ClipboardManager<ArboardProvider>,
+    clipboard: SystemClipboard,
     focus_detector: Box<dyn FocusDetector>,
     status: EngineStatus,
     paste_method: PasteMethod,
@@ -112,24 +138,24 @@ impl EngineManager {
         state: &mut EngineInner,
         match_result: crate::managers::matching::MatchResult,
     ) -> Option<ExpansionResult> {
+        let substitution = state.expansion_pipeline.substitution();
+        let (keyword_len, snippet) = (match_result.keyword_len, &match_result.snippet);
+
         // Perform the actual substitution based on paste method
         let substitution_result = match state.paste_method {
-            PasteMethod::Clipboard => state
-                .expansion_pipeline
-                .substitution()
-                .substitute_via_clipboard(
-                    match_result.keyword_len,
-                    &match_result.snippet,
-                    &mut state.clipboard,
-                ),
-            PasteMethod::SimulateKeystrokes => state
-                .expansion_pipeline
-                .substitution()
-                .substitute_via_keystrokes(match_result.keyword_len, &match_result.snippet),
-            PasteMethod::XdotoolType => state
-                .expansion_pipeline
-                .substitution()
-                .substitute_via_xdotool(match_result.keyword_len, &match_result.snippet),
+            PasteMethod::Clipboard => match state.clipboard.get() {
+                Ok(clipboard) => {
+                    substitution.substitute_via_clipboard(keyword_len, snippet, clipboard)
+                }
+                Err(e) => {
+                    tracing::warn!("Typing the snippet instead of pasting it: {}", e);
+                    substitution.substitute_via_keystrokes(keyword_len, snippet)
+                }
+            },
+            PasteMethod::SimulateKeystrokes => {
+                substitution.substitute_via_keystrokes(keyword_len, snippet)
+            }
+            PasteMethod::XdotoolType => substitution.substitute_via_xdotool(keyword_len, snippet),
         };
 
         match substitution_result {
@@ -147,15 +173,19 @@ impl EngineManager {
 }
 
 impl EngineManager {
-    /// Creates a new EngineManager with default configuration.
+    /// Creates a new EngineManager with default configuration. This cannot fail
+    /// and does not access the clipboard yet, see `connect_clipboard`.
     pub fn new() -> Self {
+        Self::with_parts(Self::create_keyboard_hook(), ClipboardManager::new_system)
+    }
+
+    pub(crate) fn with_parts(hook: Box<dyn KeyboardHook>, connect: ConnectClipboard) -> Self {
         let mut input_manager = InputManager::new();
         let expansion_pipeline = ExpansionPipeline::with_defaults();
-        let clipboard =
-            ClipboardManager::new_system().expect("Failed to initialize clipboard manager");
-
-        // Attach platform-specific keyboard hook and focus detector
-        let hook: Box<dyn KeyboardHook> = Self::create_keyboard_hook();
+        let clipboard = SystemClipboard {
+            connect,
+            manager: None,
+        };
         let focus_detector: Box<dyn FocusDetector> = Self::create_focus_detector();
         input_manager.set_keyboard_hook(hook);
 
@@ -363,6 +393,14 @@ impl EngineManager {
         Ok(())
     }
 
+    /// Opens the clipboard ahead of the first expansion, to find out whether it
+    /// is available. Expansions fall back to typing while it is not.
+    pub fn connect_clipboard(&self) -> Result<(), EngineError> {
+        let mut inner = self.inner.lock().map_err(|_| EngineError::LockError)?;
+        inner.clipboard.get()?;
+        Ok(())
+    }
+
     /// Pauses the expansion engine (hook keeps running but expansions don't fire).
     pub fn pause(&self) -> Result<(), EngineError> {
         let mut inner = self.inner.lock().map_err(|_| EngineError::LockError)?;
@@ -419,6 +457,16 @@ impl EngineManager {
 
 #[cfg(test)]
 impl EngineManager {
+    /// Makes every later call fail, as after a panic in the engine.
+    pub fn break_for_testing(&self) {
+        let inner = self.inner.clone();
+        let panicked = std::thread::spawn(move || {
+            let _guard = inner.lock().unwrap();
+            panic!("breaking the engine on purpose");
+        });
+        assert!(panicked.join().is_err());
+    }
+
     /// Returns the snippet the engine would expand for `typed` in `app`.
     pub fn match_for_testing(&self, typed: &str, app: Option<&str>) -> Option<String> {
         let inner = self.inner.lock().unwrap();
@@ -443,6 +491,34 @@ mod tests {
     fn test_engine_new() {
         let engine = EngineManager::new();
         assert_eq!(engine.status().unwrap(), EngineStatus::Stopped);
+    }
+
+    #[test]
+    fn test_engine_works_without_a_clipboard() {
+        use crate::platform::mock::MockKeyboardHook;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+        fn no_display() -> Result<ClipboardManager<ArboardProvider>, ClipboardError> {
+            ATTEMPTS.fetch_add(1, Ordering::SeqCst);
+            Err(ClipboardError::AccessFailed("no display".into()))
+        }
+
+        let result = std::panic::catch_unwind(|| {
+            EngineManager::with_parts(Box::new(MockKeyboardHook::new()), no_display)
+        });
+        assert!(result.is_ok(), "creating the engine must not panic");
+        let engine = result.unwrap();
+
+        engine.start().unwrap();
+        assert_eq!(engine.status().unwrap(), EngineStatus::Running);
+        // The clipboard may become available later, so every use tries again.
+        let before = ATTEMPTS.load(Ordering::SeqCst);
+        for _ in 0..2 {
+            let error = engine.connect_clipboard().unwrap_err();
+            assert!(error.to_string().contains("no display"), "{error}");
+        }
+        assert_eq!(ATTEMPTS.load(Ordering::SeqCst), before + 2);
     }
 
     #[test]

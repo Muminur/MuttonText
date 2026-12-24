@@ -24,13 +24,10 @@ export const ContentArea: React.FC<ContentAreaProps> = ({ children }) => {
     return () => window.removeEventListener(EVENTS.NEW_COMBO, handler);
   }, []);
 
+  // The editor shows the error if this fails
   const handleCreateCombo = async (data: CreateComboInput) => {
-    try {
-      await createCombo(data);
-      setComboEditorOpen(false);
-    } catch (error) {
-      console.error("Failed to create combo:", error);
-    }
+    await createCombo(data);
+    setComboEditorOpen(false);
   };
 
   const handleNewComboClick = () => {

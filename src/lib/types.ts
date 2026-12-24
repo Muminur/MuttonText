@@ -52,7 +52,7 @@ export interface Combo {
   /** Whether keyword matching is case-sensitive */
   caseSensitive: boolean;
 
-  /** Whether this combo is enabled */
+  /** Whether this combo is enabled; it only expands if its group is enabled too */
   enabled: boolean;
 
   /** Number of times this combo has been used */
@@ -81,8 +81,11 @@ export interface Group {
   /** Optional description */
   description: string;
 
-  /** Whether this group (and all its combos) is enabled */
+  /** While a group is disabled, none of its combos expand; they keep their own state */
   enabled: boolean;
+
+  /** Whether this is the group for combos without a group; it cannot be deleted */
+  isDefault: boolean;
 
   /** ISO 8601 timestamp of creation */
   createdAt: string;
@@ -176,12 +179,12 @@ export type UpdateComboInput = Partial<
 /**
  * Input for creating a new group (without id, timestamps)
  */
-export type CreateGroupInput = Omit<Group, "id" | "createdAt" | "modifiedAt">;
+export type CreateGroupInput = Omit<Group, "id" | "isDefault" | "createdAt" | "modifiedAt">;
 
 /**
  * Input for updating an existing group (all fields optional)
  */
-export type UpdateGroupInput = Partial<Omit<Group, "id" | "createdAt" | "modifiedAt">>;
+export type UpdateGroupInput = Partial<CreateGroupInput>;
 
 // ========================================
 // Tray Types

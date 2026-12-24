@@ -1,14 +1,11 @@
 //! Persistence for the combo library (groups and combos).
 //!
-//! Reads and writes `combos.json` with atomic writes, file locking,
-//! and schema version migration support.
+//! `VersionedFile` does the reading and writing of `combos.json`; this module
+//! knows its contents and how they changed between format versions.
 
-use std::fs::{self, File};
-use std::io::Write;
 use std::path::PathBuf;
 
 use serde_json::Value;
-use tracing;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -16,6 +13,7 @@ use uuid::Uuid;
 use crate::models::library::ComboLibrary;
 
 use super::storage::StorageError;
+use super::versioned_file::{self, VersionedFile};
 
 /// Lightweight combo summary without snippet text (MT-1108).
 ///
@@ -30,61 +28,44 @@ pub struct ComboSummary {
     pub group_id: Uuid,
 }
 
-/// Current schema version for the combo library on-disk format.
-const CURRENT_SCHEMA_VERSION: u32 = 1;
-
-/// Key used in the JSON envelope for schema version.
-const SCHEMA_VERSION_KEY: &str = "schemaVersion";
+/// Format version of `combos.json`. Backups use the same format for their combos
+/// and groups.
+///
+/// Version 2: disabling a group no longer changes the `enabled` flags of its
+/// combos.
+pub(crate) const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 /// Manages loading and saving the combo library to disk.
 pub struct ComboStorage {
-    path: PathBuf,
+    file: VersionedFile,
 }
 
 impl ComboStorage {
     /// Creates a new `ComboStorage` that reads from and writes to `path`.
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            file: VersionedFile::new(path, CURRENT_SCHEMA_VERSION, migrate_combo_library_step),
+        }
     }
 
-    /// Loads the combo library from disk.
+    /// Loads the combo library from disk, upgrading older formats.
     ///
     /// If the file does not exist, returns a default `ComboLibrary`.
-    /// Acquires a shared file lock during the read.
-    /// Performs schema migration if the on-disk version is older.
     pub fn load(&self) -> Result<ComboLibrary, StorageError> {
-        if !self.path.exists() {
+        Ok(self.file.load()?.unwrap_or_else(|| {
             tracing::info!("Combo library file not found, returning default");
-            return Ok(ComboLibrary::new("1.0"));
-        }
+            ComboLibrary::new("1.0")
+        }))
+    }
 
-        let file = File::open(&self.path)?;
-        fs2::FileExt::lock_shared(&file).map_err(|_| StorageError::FileLocked)?;
+    /// The format version of the loaded file if it is newer than this build.
+    pub fn newer_version(&self) -> Option<u32> {
+        self.file.newer_version()
+    }
 
-        let content = fs::read_to_string(&self.path)?;
-
-        // Unlock happens on drop of file handle.
-        drop(file);
-
-        // Check schema version and migrate if needed.
-        let mut json_value: Value = serde_json::from_str(&content)?;
-        let on_disk_version = json_value
-            .get(SCHEMA_VERSION_KEY)
-            .and_then(|v| v.as_u64())
-            .unwrap_or(1) as u32;
-
-        if on_disk_version < CURRENT_SCHEMA_VERSION {
-            tracing::info!(
-                from = on_disk_version,
-                to = CURRENT_SCHEMA_VERSION,
-                "Migrating combo library schema"
-            );
-            json_value =
-                migrate_combo_library(json_value, on_disk_version, CURRENT_SCHEMA_VERSION)?;
-        }
-
-        let library: ComboLibrary = serde_json::from_value(json_value)?;
-        Ok(library)
+    /// Renames a file that cannot be read. Returns its new path.
+    pub fn move_aside(&self) -> Result<PathBuf, StorageError> {
+        self.file.move_aside()
     }
 
     /// Loads only combo summaries (id, keyword, name, group_id) without snippets.
@@ -106,84 +87,58 @@ impl ComboStorage {
         Ok(summaries)
     }
 
-    /// Saves the combo library to disk.
-    ///
-    /// Performs an atomic write: writes to a temporary file, fsyncs, then renames.
-    /// Acquires an exclusive file lock during the write.
-    /// Embeds the current schema version in the output JSON.
+    /// Saves the combo library to disk atomically.
     pub fn save(&self, library: &ComboLibrary) -> Result<(), StorageError> {
-        // Serialize to a JSON value so we can inject schemaVersion.
-        let mut json_value = serde_json::to_value(library)?;
-        if let Some(obj) = json_value.as_object_mut() {
-            obj.insert(
-                SCHEMA_VERSION_KEY.to_string(),
-                Value::Number(CURRENT_SCHEMA_VERSION.into()),
-            );
-        }
-
-        let json_string = serde_json::to_string_pretty(&json_value)?;
-
-        atomic_write(&self.path, json_string.as_bytes())?;
-        Ok(())
+        self.file.save(library)
     }
 }
 
-/// Migrates a combo library JSON value from one schema version to another.
+/// Upgrades the `groups` and `combos` of a library or a backup.
 ///
 /// Each migration step is applied sequentially (from -> from+1 -> ... -> to).
-pub fn migrate_combo_library(mut value: Value, from: u32, to: u32) -> Result<Value, StorageError> {
-    let mut current = from;
-    while current < to {
-        value = migrate_combo_library_step(value, current)?;
-        current += 1;
-    }
-    Ok(value)
+pub fn migrate_combo_library(value: Value, from: u32, to: u32) -> Result<Value, StorageError> {
+    versioned_file::migrate(value, from, to, migrate_combo_library_step)
 }
 
 /// Performs a single migration step from `version` to `version + 1`.
-fn migrate_combo_library_step(_value: Value, version: u32) -> Result<Value, StorageError> {
-    // No migrations exist yet. When one is added, match on `version` here, e.g.:
-    // 1 => migrate_v1_to_v2(value),
-    Err(StorageError::MigrationFailed(format!(
-        "No migration path from version {version} to {}",
-        version + 1
-    )))
+fn migrate_combo_library_step(value: Value, version: u32) -> Result<Value, StorageError> {
+    match version {
+        1 => Ok(migrate_v1_to_v2(value)),
+        _ => Err(StorageError::MigrationFailed(format!(
+            "No migration path from version {version} to {}",
+            version + 1
+        ))),
+    }
 }
 
-/// Writes data to a file atomically.
-///
-/// 1. Writes to a `.tmp` file in the same directory.
-/// 2. Fsyncs the temp file.
-/// 3. Renames the temp file to the target path (atomic on the same filesystem).
-/// 4. Acquires an exclusive lock on the temp file during write.
-pub(crate) fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), StorageError> {
-    let tmp_path = path.with_extension("tmp");
-
-    // Ensure parent directory exists.
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+/// In version 1, disabling a group also disabled its combos, and enabling it
+/// enabled all of them again. Version 2 leaves the combos alone, so combos of a
+/// disabled group would stay off for good after the group is enabled. Their
+/// flags are therefore set now; the disabled group still keeps them from
+/// expanding.
+fn migrate_v1_to_v2(mut value: Value) -> Value {
+    let entries = |key: &str| value[key].as_array().cloned().unwrap_or_default();
+    let disabled_groups: Vec<Value> = entries("groups")
+        .into_iter()
+        .filter(|group| group["enabled"] == false)
+        .map(|group| group["id"].clone())
+        .collect();
+    let combos = value.get_mut("combos").and_then(Value::as_array_mut);
+    for combo in combos.into_iter().flatten() {
+        if combo.is_object() && disabled_groups.contains(&combo["groupId"]) {
+            combo["enabled"] = true.into();
+        }
     }
-
-    {
-        let file = File::create(&tmp_path)?;
-        fs2::FileExt::lock_exclusive(&file).map_err(|_| StorageError::FileLocked)?;
-
-        let mut writer = std::io::BufWriter::new(&file);
-        writer.write_all(data)?;
-        writer.flush()?;
-        file.sync_all()?;
-        // Lock released on drop.
-    }
-
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+    value
 }
 
 #[cfg(test)]
 mod tests {
+    use super::versioned_file::SCHEMA_VERSION_KEY;
     use super::*;
     use crate::models::combo::ComboBuilder;
     use crate::models::group::Group;
+    use std::fs;
 
     fn make_test_library() -> ComboLibrary {
         let mut lib = ComboLibrary::new("1.0");
@@ -296,6 +251,62 @@ mod tests {
         let value = serde_json::json!({"version": "1.0"});
         let result = migrate_combo_library(value, 99, 100);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_every_older_version_has_a_migration() {
+        for from in 1..CURRENT_SCHEMA_VERSION {
+            let value = serde_json::json!({ "version": "1.0", "groups": [], "combos": [] });
+            let result = migrate_combo_library(value, from, CURRENT_SCHEMA_VERSION);
+            assert!(result.is_ok(), "from version {from}: {result:?}");
+        }
+    }
+
+    /// Up to 0.6.3, disabling a group also disabled its combos, and enabling it
+    /// enabled all of them. Without the migration they would stay off for good.
+    #[test]
+    fn test_version_1_gives_combos_of_disabled_groups_their_flag_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("combos.json");
+        fs::write(
+            &path,
+            include_str!("../../tests/fixtures/combos-0.6.3.json"),
+        )
+        .unwrap();
+
+        let library = ComboStorage::new(path).load().unwrap();
+
+        let enabled: Vec<(&str, bool)> = library
+            .combos
+            .iter()
+            .map(|c| (c.keyword.as_str(), c.enabled))
+            .collect();
+        assert_eq!(
+            enabled,
+            [
+                ("sig", true),
+                (";addr", false),
+                ("mtg", true),
+                ("agenda", true)
+            ]
+        );
+        let groups: Vec<(&str, bool)> = library
+            .groups
+            .iter()
+            .map(|g| (g.name.as_str(), g.enabled))
+            .collect();
+        assert_eq!(groups, [("Default", true), ("Work", false)]);
+    }
+
+    #[test]
+    fn test_version_2_keeps_the_flags_of_combos_in_disabled_groups() {
+        let tmp = tempfile::tempdir().unwrap();
+        let storage = ComboStorage::new(tmp.path().join("combos.json"));
+        let mut library = make_test_library();
+        library.groups[0].enabled = false;
+        library.combos[0].enabled = false;
+        storage.save(&library).unwrap();
+        assert_eq!(storage.load().unwrap(), library);
     }
 
     // ── MT-1108: ComboSummary tests ──────────────────────────────

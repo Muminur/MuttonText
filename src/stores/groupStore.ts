@@ -3,6 +3,8 @@
 import { create } from "zustand";
 import type { Group, CreateGroupInput, UpdateGroupInput } from "@/lib/types";
 import * as api from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
+import { useComboStore } from "./comboStore";
 
 interface GroupState {
   // State
@@ -21,6 +23,10 @@ interface GroupState {
   reorderGroups: (groups: Group[]) => void;
 }
 
+/** Loads everything that an operation on a whole group may have changed. */
+const reloadLibrary = () =>
+  Promise.all([useGroupStore.getState().loadGroups(), useComboStore.getState().loadCombos()]);
+
 export const useGroupStore = create<GroupState>((set) => ({
   // Initial state
   groups: [],
@@ -35,8 +41,7 @@ export const useGroupStore = create<GroupState>((set) => ({
       const groups = await api.getAllGroups();
       set({ groups, loading: false });
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to load groups";
-      set({ error: errorMessage, loading: false });
+      set({ error: getErrorMessage(error), loading: false });
     }
   },
 
@@ -55,8 +60,7 @@ export const useGroupStore = create<GroupState>((set) => ({
       }));
       return newGroup;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to create group";
-      set({ error: errorMessage });
+      set({ error: getErrorMessage(error) });
       throw error;
     }
   },
@@ -71,13 +75,12 @@ export const useGroupStore = create<GroupState>((set) => ({
       }));
       return updatedGroup;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to update group";
-      set({ error: errorMessage });
+      set({ error: getErrorMessage(error) });
       throw error;
     }
   },
 
-  // Delete a group
+  // Delete a group; its combos move to the default group
   deleteGroup: async (id) => {
     set({ error: null });
     try {
@@ -86,9 +89,9 @@ export const useGroupStore = create<GroupState>((set) => ({
         groups: state.groups.filter((group) => group.id !== id),
         selectedGroupId: state.selectedGroupId === id ? null : state.selectedGroupId,
       }));
+      await reloadLibrary();
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to delete group";
-      set({ error: errorMessage });
+      set({ error: getErrorMessage(error) });
       throw error;
     }
   },
@@ -103,10 +106,10 @@ export const useGroupStore = create<GroupState>((set) => ({
           group.id === id ? { ...group, enabled: newEnabledState } : group,
         ),
       }));
+      await reloadLibrary();
       return newEnabledState;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to toggle group";
-      set({ error: errorMessage });
+      set({ error: getErrorMessage(error) });
       throw error;
     }
   },

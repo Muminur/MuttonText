@@ -106,7 +106,8 @@ export const GroupItem: React.FC<GroupItemProps> = ({
             </ContextMenu.Item>
             <ContextMenu.Separator className="my-1 h-px bg-gray-200 dark:bg-gray-600" />
             <ContextMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm text-red-600 dark:text-red-400 outline-none hover:bg-gray-100 dark:hover:bg-gray-700"
+              className="cursor-pointer px-3 py-2 text-sm text-red-600 dark:text-red-400 outline-none hover:bg-gray-100 dark:hover:bg-gray-700 data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+              disabled={group.isDefault}
               onSelect={onDelete}
             >
               Delete

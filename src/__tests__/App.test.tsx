@@ -15,6 +15,7 @@ const group = (id: string): Group => ({
   name: id,
   description: "",
   enabled: true,
+  isDefault: false,
   createdAt: time,
   modifiedAt: time,
 });
@@ -42,6 +43,9 @@ const commands: Record<string, () => unknown> = {
   get_all_groups: () => backend.groups,
   get_preferences: () => backend.preferences,
   check_accessibility: () => true,
+  get_startup_warnings: () => ["The combo library could not be read"],
+  get_keyword_warning: () => null,
+  toggle_combo: () => true,
   preview_import: () => ({ format: "muttonTextJson", comboCount: 1, groupCount: 1 }),
   import_combos: () => {
     backend.combos = [...backend.combos, combo("imported", "new")];
@@ -85,6 +89,72 @@ describe("App", () => {
 
   const comboIds = () => useComboStore.getState().combos.map((c) => c.id);
   const groupIds = () => useGroupStore.getState().groups.map((g) => g.id);
+
+  it("shows problems from the startup", async () => {
+    render(<App />);
+    expect(await screen.findByText("The combo library could not be read")).toBeInTheDocument();
+  });
+
+  it("enables all combos that can be enabled and reports the others", async () => {
+    backend.combos = ["aa", "bb", "cc"].map((id) => ({ ...combo(id, "g1"), enabled: false }));
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "toggle_combo" && (args as { id: string }).id !== "cc") {
+        throw { code: "VALIDATION_ERROR", message: "Keyword 'aa' is already used" };
+      }
+      return commands[command]();
+    });
+    render(<App />);
+    await waitFor(() => expect(comboIds()).toEqual(["aa", "bb", "cc"]));
+
+    await userEvent.click(screen.getByTestId("combos-menu-trigger"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Enable All/ }));
+
+    await waitFor(() =>
+      expect(useComboStore.getState().combos.map((c) => c.enabled)).toEqual([false, false, true]),
+    );
+    expect(
+      await screen.findByText("2 combos could not be changed. Keyword 'aa' is already used"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the dialog open when a new combo is rejected", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "create_combo") {
+        throw { code: "VALIDATION_ERROR", message: "Keyword 'sig' is already used" };
+      }
+      return commands[command]();
+    });
+    backend.groups = [group("3f2b8c1e-9d4a-4f6b-8a2e-1c5d7e9f0a1b")];
+    render(<App />);
+    await waitFor(() => expect(groupIds()).toHaveLength(1));
+
+    await userEvent.click(screen.getByTestId("new-combo-button"));
+    await userEvent.type(await screen.findByLabelText("Keyword *"), "sig");
+    await userEvent.type(screen.getByLabelText("Snippet *"), "text");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Keyword 'sig' is already used")).toBeInTheDocument();
+    expect(screen.getByLabelText("Keyword *")).toHaveValue("sig");
+    expect(useComboStore.getState().error).toBeNull();
+  });
+
+  it("keeps the dialog open when a new group is rejected", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "create_group") {
+        throw { code: "VALIDATION_ERROR", message: "A group named 'g1' already exists" };
+      }
+      return commands[command]();
+    });
+    render(<App />);
+    await waitFor(() => expect(groupIds()).toEqual(["g1"]));
+
+    await userEvent.click(screen.getByTestId("add-group-button"));
+    await userEvent.type(await screen.findByTestId("group-name-input"), "g1");
+    await userEvent.click(screen.getByTestId("group-save-button"));
+
+    expect(await screen.findByText("A group named 'g1' already exists")).toBeInTheDocument();
+    expect(screen.getByTestId("group-editor-dialog")).toBeInTheDocument();
+  });
 
   it("shows imported combos and groups without a restart", async () => {
     const { container } = render(<App />);

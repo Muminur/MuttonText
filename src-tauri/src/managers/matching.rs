@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::models::preferences::normalize_excluded_apps;
 use crate::models::{Combo, MatchingMode};
 
 /// Errors that can occur during matching operations.
@@ -156,9 +157,9 @@ impl MatcherEngine {
         );
     }
 
-    /// Sets the list of excluded application names.
+    /// Sets the list of excluded application names. Blank names are ignored.
     pub fn set_excluded_apps(&mut self, apps: Vec<String>) {
-        self.excluded_apps = apps;
+        self.excluded_apps = normalize_excluded_apps(apps);
     }
 
     /// Returns true if the given application name is in the exclusion list.
@@ -525,6 +526,15 @@ mod tests {
         // One of them matches (hash map ordering not guaranteed, but both have same keyword)
         let result = engine.find_match("hello sig", None);
         assert!(result.is_some());
+    }
+
+    #[test]
+    fn test_blank_excluded_apps_do_not_exclude_every_app() {
+        let mut engine = MatcherEngine::new();
+        engine.load_combos(&[strict("sig", "Regards")]);
+        engine.set_excluded_apps(vec!["".into(), "  ".into(), " KeePass ".into()]);
+        assert!(engine.find_match("sig", Some("gedit")).is_some());
+        assert!(engine.find_match("sig", Some("keepassxc")).is_none());
     }
 
     #[test]

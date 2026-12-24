@@ -26,6 +26,7 @@ export function ComboItem({ combo, onEdit }: ComboItemProps) {
 
   const group = groups.find((g) => g.id === combo.groupId);
   const isSelected = selectedIds.has(combo.id);
+  const groupDisabled = group?.enabled === false;
 
   // Format last used date
   const formatLastUsed = (lastUsed: string | null) => {
@@ -65,8 +66,8 @@ export function ComboItem({ combo, onEdit }: ComboItemProps) {
   };
 
   // Context menu actions
-  const handleDuplicate = async () => {
-    await duplicateCombo(combo.id);
+  const handleDuplicate = () => {
+    duplicateCombo(combo.id).catch(console.error);
   };
 
   const handleDelete = () => {
@@ -88,7 +89,8 @@ export function ComboItem({ combo, onEdit }: ComboItemProps) {
         <div
           className={`grid items-center border-b border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer px-4 py-2 ${
             isSelected ? "bg-blue-50 dark:bg-blue-900/30" : ""
-          }`}
+          } ${groupDisabled ? "opacity-50" : ""}`}
+          title={groupDisabled ? "Inactive because its group is disabled" : undefined}
           style={{ gridTemplateColumns: "40px 1fr 120px 1fr 120px 120px 80px" }}
           onClick={handleClick}
           onDoubleClick={handleDoubleClick}

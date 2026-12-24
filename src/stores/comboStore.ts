@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import type { Combo, CreateComboInput, UpdateComboInput } from "@/lib/types";
 import * as api from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
 
 interface SelectOptions {
   ctrl?: boolean;
@@ -22,10 +23,14 @@ interface ComboState {
   /** Backward compat: first selected ID or null */
   selectedId: string | null;
   loading: boolean;
+  /** Why the combos could not be loaded; shown instead of the list */
   error: string | null;
+  /** Why the last action on a combo failed; shown above the list */
+  actionError: string | null;
 
   // Actions
   loadCombos: () => Promise<void>;
+  setActionError: (message: string | null) => void;
   selectCombo: (id: string | null, options?: SelectOptions) => void;
   selectAll: (ids: string[]) => void;
   clearSelection: () => void;
@@ -46,17 +51,22 @@ export const useComboStore = create<ComboState>((set, get) => ({
   selectedId: null,
   loading: false,
   error: null,
+  actionError: null,
 
   // Load all combos from backend
   loadCombos: async () => {
-    set({ loading: true, error: null });
+    // A list that is already there stays visible while it is refreshed.
+    set((state) => ({ loading: state.combos.length === 0, error: null }));
     try {
       const combos = await api.getAllCombos();
       set({ combos, loading: false });
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to load combos";
-      set({ error: errorMessage, loading: false });
+      set({ error: getErrorMessage(error), loading: false });
     }
+  },
+
+  setActionError: (message) => {
+    set({ actionError: message });
   },
 
   // Select a combo by ID with multi-select support
@@ -108,41 +118,27 @@ export const useComboStore = create<ComboState>((set, get) => ({
     set({ selectedIds: new Set<string>(), selectedId: null });
   },
 
-  // Create a new combo
+  // Create a new combo. The dialog that called this shows the error.
   createCombo: async (input) => {
-    set({ error: null });
-    try {
-      const newCombo = await api.createCombo(input);
-      set((state) => ({
-        combos: [...state.combos, newCombo],
-      }));
-      return newCombo;
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to create combo";
-      set({ error: errorMessage });
-      throw error;
-    }
+    const newCombo = await api.createCombo(input);
+    set((state) => ({
+      combos: [...state.combos, newCombo],
+    }));
+    return newCombo;
   },
 
-  // Update an existing combo
+  // Update an existing combo. The dialog that called this shows the error.
   updateCombo: async (id, input) => {
-    set({ error: null });
-    try {
-      const updatedCombo = await api.updateCombo(id, input);
-      set((state) => ({
-        combos: state.combos.map((combo) => (combo.id === id ? updatedCombo : combo)),
-      }));
-      return updatedCombo;
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to update combo";
-      set({ error: errorMessage });
-      throw error;
-    }
+    const updatedCombo = await api.updateCombo(id, input);
+    set((state) => ({
+      combos: state.combos.map((combo) => (combo.id === id ? updatedCombo : combo)),
+    }));
+    return updatedCombo;
   },
 
   // Delete a combo
   deleteCombo: async (id) => {
-    set({ error: null });
+    set({ actionError: null });
     try {
       await api.deleteCombo(id);
       set((state) => {
@@ -155,15 +151,14 @@ export const useComboStore = create<ComboState>((set, get) => ({
         };
       });
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to delete combo";
-      set({ error: errorMessage });
+      set({ actionError: getErrorMessage(error) });
       throw error;
     }
   },
 
   // Duplicate a combo
   duplicateCombo: async (id) => {
-    set({ error: null });
+    set({ actionError: null });
     try {
       const duplicatedCombo = await api.duplicateCombo(id);
       set((state) => ({
@@ -171,15 +166,14 @@ export const useComboStore = create<ComboState>((set, get) => ({
       }));
       return duplicatedCombo;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to duplicate combo";
-      set({ error: errorMessage });
+      set({ actionError: getErrorMessage(error) });
       throw error;
     }
   },
 
   // Move a combo to a different group
   moveComboToGroup: async (comboId, groupId) => {
-    set({ error: null });
+    set({ actionError: null });
     try {
       await api.moveComboToGroup(comboId, groupId);
       const updatedCombo = await api.getCombo(comboId);
@@ -189,15 +183,14 @@ export const useComboStore = create<ComboState>((set, get) => ({
         }));
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to move combo to group";
-      set({ error: errorMessage });
+      set({ actionError: getErrorMessage(error) });
       throw error;
     }
   },
 
   // Toggle a combo's enabled state
   toggleCombo: async (id) => {
-    set({ error: null });
+    set({ actionError: null });
     try {
       const newEnabledState = await api.toggleCombo(id);
       set((state) => ({
@@ -207,8 +200,7 @@ export const useComboStore = create<ComboState>((set, get) => ({
       }));
       return newEnabledState;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to toggle combo";
-      set({ error: errorMessage });
+      set({ actionError: getErrorMessage(error) });
       throw error;
     }
   },

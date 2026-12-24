@@ -66,7 +66,8 @@ export async function deleteCombo(id: string): Promise<void> {
 }
 
 /**
- * Duplicate a combo (creates a copy with " (Copy)" appended to name)
+ * Duplicate a combo (creates a copy with " (copy)" appended to name). The copy
+ * is disabled because it has the same keyword.
  */
 export async function duplicateCombo(id: string): Promise<Combo> {
   return invoke("duplicate_combo", { id });
@@ -85,6 +86,14 @@ export async function moveComboToGroup(comboId: string, groupId: string): Promis
  */
 export async function toggleCombo(id: string): Promise<boolean> {
   return invoke("toggle_combo", { id });
+}
+
+/**
+ * Get the reason why typing a keyword would never expand it, or null. Such a
+ * keyword can still be saved.
+ */
+export async function getKeywordWarning(keyword: string): Promise<string | null> {
+  return invoke("get_keyword_warning", { keyword });
 }
 
 // ========================================
@@ -124,14 +133,14 @@ export async function updateGroup(id: string, input: UpdateGroupInput): Promise<
 }
 
 /**
- * Delete a group
+ * Delete a group. Its combos are moved to the default group.
  */
 export async function deleteGroup(id: string): Promise<void> {
   return invoke("delete_group", { id });
 }
 
 /**
- * Toggle a group's enabled state
+ * Toggle a group's enabled state; its combos keep their own state
  * Returns the new enabled state
  */
 export async function toggleGroup(id: string): Promise<boolean> {
@@ -164,6 +173,17 @@ export async function closePicker(): Promise<void> {
 }
 
 // ========================================
+// Startup
+// ========================================
+
+/**
+ * Get messages about problems that were found while the app started
+ */
+export async function getStartupWarnings(): Promise<string[]> {
+  return invoke("get_startup_warnings");
+}
+
+// ========================================
 // Preferences Operations
 // ========================================
 
@@ -175,6 +195,9 @@ export async function updatePreferences(preferences: Preferences): Promise<void>
   return invoke("update_preferences", { preferences });
 }
 
+/**
+ * Reset the preferences to the defaults and return them
+ */
 export async function resetPreferences(): Promise<Preferences> {
   return invoke("reset_preferences");
 }

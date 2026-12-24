@@ -3,6 +3,7 @@
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
+use crate::managers::combo_manager::ComboManager;
 use crate::models::combo::Combo;
 
 use super::error::CommandError;
@@ -134,16 +135,15 @@ pub fn search_combos(
     state: State<AppState>,
     query: String,
 ) -> Result<Vec<ComboSearchResult>, CommandError> {
+    state.read(|manager| find_combos(manager, &query))
+}
+
+fn find_combos(manager: &ComboManager, query: &str) -> Vec<ComboSearchResult> {
     if query.trim().is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
 
-    let manager = state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-
-    let combos = manager.get_all_combos();
+    let combos = manager.active_combos();
     let groups = manager.get_all_groups();
 
     // Create a map of group IDs to group names
@@ -155,7 +155,6 @@ pub fn search_combos(
     // Score and filter combos
     let mut scored_results: Vec<(i32, ComboSearchResult)> = combos
         .into_iter()
-        .filter(|c| c.enabled) // Only search enabled combos
         .filter_map(|combo| {
             let keyword_lower = combo.keyword.to_lowercase();
             let name_lower = combo.name.to_lowercase();
@@ -192,18 +191,40 @@ pub fn search_combos(
     scored_results.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
 
     // Take top 50 results
-    let results: Vec<ComboSearchResult> = scored_results
+    scored_results
         .into_iter()
         .take(50)
         .map(|(_, result)| result)
-        .collect();
-
-    Ok(results)
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_app::TestApp;
     use super::*;
+
+    #[test]
+    fn test_search_finds_only_combos_that_can_expand() {
+        let t = TestApp::new();
+        let first = t.add_combo("first", "text");
+        t.change(|m| {
+            let work = m.create_group("Work".into(), "".into())?.id;
+            TestApp::create(m, "second", "text", work)
+        })
+        .unwrap();
+        let search = || -> Vec<String> {
+            let results = t.app.read(|m| find_combos(m, "text")).unwrap();
+            results.into_iter().map(|r| r.combo.keyword).collect()
+        };
+        assert_eq!(search(), ["first", "second"]);
+
+        let work = t.app.read(|m| m.get_all_groups()[1].id).unwrap();
+        t.change(|m| m.toggle_group(work)).unwrap();
+        assert_eq!(search(), ["first"]);
+
+        t.change(|m| m.toggle_combo(first.id)).unwrap();
+        assert_eq!(search(), Vec::<String>::new());
+    }
 
     #[test]
     fn test_combo_search_result_serialization() {

@@ -36,13 +36,13 @@ pub enum StorageError {
 const APP_DIR_NAME: &str = "muttontext";
 
 /// The filename for the combo library JSON file.
-const COMBOS_FILENAME: &str = "combos.json";
+pub(crate) const COMBOS_FILENAME: &str = "combos.json";
 
 /// The filename for the user preferences JSON file.
-const PREFERENCES_FILENAME: &str = "preferences.json";
+pub(crate) const PREFERENCES_FILENAME: &str = "preferences.json";
 
 /// The subdirectory name for backups.
-const BACKUPS_DIR_NAME: &str = "backups";
+pub(crate) const BACKUPS_DIR_NAME: &str = "backups";
 
 /// The subdirectory name for logs.
 const LOGS_DIR_NAME: &str = "logs";
