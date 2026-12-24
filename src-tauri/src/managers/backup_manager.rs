@@ -1,12 +1,15 @@
 //! Backup and restore functionality for combos, groups, and preferences.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+use crate::managers::combo_storage::atomic_write;
+use crate::managers::storage::StorageError;
 use crate::models::combo::Combo;
 use crate::models::group::Group;
+use crate::models::preferences::Preferences;
 
 /// Errors that can occur during backup operations.
 #[derive(Debug, Error)]
@@ -32,6 +35,8 @@ pub struct BackupInfo {
     pub size_bytes: u64,
     pub combo_count: usize,
     pub path: PathBuf,
+    /// `false` if the file cannot be read as a backup; it can only be deleted.
+    pub valid: bool,
 }
 
 /// Metadata stored inside each backup file.
@@ -50,23 +55,91 @@ pub struct BackupData {
     pub metadata: BackupMetadata,
     pub combos: Vec<Combo>,
     pub groups: Vec<Group>,
+    #[serde(default)]
     pub preferences: serde_json::Value,
+}
+
+impl BackupData {
+    /// Returns the preferences, or `None` for a backup without any: up to
+    /// version 0.6.3 the app stored an empty object.
+    pub fn preferences(&self) -> Result<Option<Preferences>, BackupError> {
+        match &self.preferences {
+            serde_json::Value::Null => Ok(None),
+            serde_json::Value::Object(fields) if fields.is_empty() => Ok(None),
+            value => serde_json::from_value(value.clone())
+                .map(Some)
+                .map_err(|e| BackupError::InvalidBackup(e.to_string())),
+        }
+    }
+}
+
+const BACKUP_EXTENSION: &str = "btbackup";
+
+/// Backup IDs are the UTC creation time; the file name is the ID.
+const ID_FORMAT: &str = "%Y%m%d_%H%M%S_%3f";
+
+/// A file in the backup directory, not opened yet.
+struct BackupFile {
+    id: String,
+    path: PathBuf,
+    size_bytes: u64,
+    /// From the file name, or the modification time if it was renamed.
+    timestamp: DateTime<Utc>,
 }
 
 /// Manages backup creation, restoration, and retention.
 pub struct BackupManager {
     pub backup_dir: PathBuf,
-    pub max_backups: u32,
-    pub auto_interval_hours: u32,
 }
 
 impl BackupManager {
-    pub fn new(backup_dir: PathBuf, max_backups: u32) -> Self {
-        Self {
-            backup_dir,
-            max_backups,
-            auto_interval_hours: 24,
+    pub fn new(backup_dir: PathBuf) -> Self {
+        Self { backup_dir }
+    }
+
+    /// Backs up everything the user would miss, then removes the oldest backups
+    /// beyond `preferences.max_backups`.
+    ///
+    /// The new backup and the one with the ID `keep` are never removed.
+    pub fn back_up_and_prune(
+        &self,
+        combos: &[Combo],
+        groups: &[Group],
+        preferences: &Preferences,
+        keep: Option<&str>,
+    ) -> Result<BackupInfo, BackupError> {
+        let prefs_json = serde_json::to_value(preferences)
+            .map_err(|e| BackupError::Serialization(e.to_string()))?;
+        let info = self.create_backup(combos, groups, &prefs_json)?;
+
+        let kept = [info.id.as_str(), keep.unwrap_or_default()];
+        if let Err(e) = self.prune(preferences.max_backups, &kept) {
+            // The backup itself worked, which is what the caller needs to know.
+            tracing::warn!("Failed to remove old backups: {}", e);
         }
+        Ok(info)
+    }
+
+    /// Creates a backup if automatic backups are on and the last one is old
+    /// enough. `now` is a parameter for tests.
+    ///
+    /// An empty library is not backed up: after a loss, such backups would
+    /// gradually replace the ones that still have the data.
+    pub fn auto_backup_if_due(
+        &self,
+        combos: &[Combo],
+        groups: &[Group],
+        preferences: &Preferences,
+        now: DateTime<Utc>,
+    ) -> Result<Option<BackupInfo>, BackupError> {
+        if !preferences.backup_enabled || combos.is_empty() {
+            return Ok(None);
+        }
+        if !is_auto_backup_due(preferences, self.last_backup_time(now)?, now) {
+            return Ok(None);
+        }
+        self.back_up_and_prune(combos, groups, preferences, None)
+            .map(Some)
     }
 
     /// Create a backup file containing combos, groups, and preferences.
@@ -76,12 +149,13 @@ impl BackupManager {
         groups: &[Group],
         preferences: &serde_json::Value,
     ) -> Result<BackupInfo, BackupError> {
-        std::fs::create_dir_all(&self.backup_dir)?;
-
-        let now = Utc::now();
-        let id = now.format("%Y%m%d_%H%M%S_%3f").to_string();
-        let filename = format!("{}.btbackup", id);
-        let path = self.backup_dir.join(&filename);
+        let mut now = Utc::now();
+        let mut id = now.format(ID_FORMAT).to_string();
+        while self.path_of(&id).exists() {
+            now += Duration::milliseconds(1);
+            id = now.format(ID_FORMAT).to_string();
+        }
+        let path = self.path_of(&id);
 
         let data = BackupData {
             metadata: BackupMetadata {
@@ -96,78 +170,54 @@ impl BackupManager {
 
         let json = serde_json::to_string_pretty(&data)
             .map_err(|e| BackupError::Serialization(e.to_string()))?;
-        std::fs::write(&path, &json)?;
-
-        let size_bytes = json.len() as u64;
+        atomic_write(&path, json.as_bytes()).map_err(|e| match e {
+            StorageError::Io(e) => BackupError::Io(e),
+            other => BackupError::Io(std::io::Error::other(other)),
+        })?;
 
         Ok(BackupInfo {
             id,
             timestamp: now,
-            size_bytes,
+            size_bytes: json.len() as u64,
             combo_count: combos.len(),
             path,
+            valid: true,
         })
     }
 
-    /// Restore a backup by its ID.
+    /// Reads a backup by its ID. This does not change the library.
     pub fn restore_backup(&self, backup_id: &str) -> Result<BackupData, BackupError> {
-        // Validate backup_id to prevent path traversal
-        if !backup_id
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-        {
-            return Err(BackupError::InvalidBackupId(backup_id.to_string()));
-        }
-
-        let filename = format!("{}.btbackup", backup_id);
-        let path = self.backup_dir.join(&filename);
-
-        if !path.exists() {
-            return Err(BackupError::NotFound(backup_id.to_string()));
-        }
-
-        let content = std::fs::read_to_string(&path)?;
-        let data: BackupData = serde_json::from_str(&content)
-            .map_err(|e| BackupError::InvalidBackup(e.to_string()))?;
-
-        Ok(data)
+        read_backup(&self.existing_path(backup_id)?)
     }
 
     /// List all available backups, sorted by timestamp descending (newest first).
+    ///
+    /// Files that cannot be read as a backup are included with `valid: false`, so
+    /// that the user can see and delete them.
     ///
     /// NOTE: This reads full backup files to extract metadata. This is acceptable
     /// for moderate numbers of backups but could be optimized by storing metadata
     /// separately if performance becomes an issue.
     pub fn list_backups(&self) -> Result<Vec<BackupInfo>, BackupError> {
-        if !self.backup_dir.exists() {
-            return Ok(Vec::new());
-        }
-
-        let mut backups = Vec::new();
-        for entry in std::fs::read_dir(&self.backup_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("btbackup") {
-                let id = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string();
-
-                let content = std::fs::read_to_string(&path)?;
-                let metadata = entry.metadata()?;
-
-                if let Ok(data) = serde_json::from_str::<BackupData>(&content) {
-                    backups.push(BackupInfo {
-                        id,
-                        timestamp: data.metadata.created_at,
-                        size_bytes: metadata.len(),
-                        combo_count: data.combos.len(),
-                        path,
-                    });
+        let mut backups: Vec<BackupInfo> = self
+            .backup_files()?
+            .into_iter()
+            .map(|file| {
+                let data = read_backup(&file.path)
+                    .inspect_err(|e| tracing::warn!("Unreadable backup {:?}: {}", file.path, e))
+                    .ok();
+                BackupInfo {
+                    id: file.id,
+                    timestamp: data
+                        .as_ref()
+                        .map_or(file.timestamp, |d| d.metadata.created_at),
+                    size_bytes: file.size_bytes,
+                    combo_count: data.as_ref().map_or(0, |d| d.combos.len()),
+                    path: file.path,
+                    valid: data.is_some(),
                 }
-            }
-        }
+            })
+            .collect();
 
         backups.sort_by_key(|b| std::cmp::Reverse(b.timestamp));
         Ok(backups)
@@ -175,56 +225,116 @@ impl BackupManager {
 
     /// Delete a backup by its ID.
     pub fn delete_backup(&self, backup_id: &str) -> Result<(), BackupError> {
-        // Validate backup_id to prevent path traversal
-        if !backup_id
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-        {
-            return Err(BackupError::InvalidBackupId(backup_id.to_string()));
-        }
-
-        let filename = format!("{}.btbackup", backup_id);
-        let path = self.backup_dir.join(&filename);
-
-        if !path.exists() {
-            return Err(BackupError::NotFound(backup_id.to_string()));
-        }
-
-        std::fs::remove_file(&path)?;
+        std::fs::remove_file(self.existing_path(backup_id)?)?;
         Ok(())
     }
 
-    /// Remove old backups beyond `max_backups`, returning the count deleted.
-    pub fn enforce_retention(&self) -> Result<usize, BackupError> {
-        let backups = self.list_backups()?;
-        let max = self.max_backups as usize;
-
-        if backups.len() <= max {
-            return Ok(0);
+    /// Removes the oldest backups beyond `max_backups`, except those in `keep`.
+    ///
+    /// Unreadable files are neither counted nor removed: they may be backups of
+    /// a newer version, and the user can delete them in the backup dialog.
+    fn prune(&self, max_backups: u32, keep: &[&str]) -> Result<(), BackupError> {
+        let mut backups = self.list_backups()?;
+        backups.retain(|b| b.valid);
+        let excess = backups.len().saturating_sub(max_backups as usize);
+        for backup in backups
+            .iter()
+            .rev()
+            .filter(|b| !keep.contains(&b.id.as_str()))
+            .take(excess)
+        {
+            std::fs::remove_file(&backup.path)?;
         }
-
-        let to_delete = &backups[max..];
-        let count = to_delete.len();
-
-        for backup in to_delete {
-            if backup.path.exists() {
-                std::fs::remove_file(&backup.path)?;
-            }
-        }
-
-        Ok(count)
+        Ok(())
     }
 
-    /// Check whether an automatic backup should be created.
-    pub fn should_auto_backup(&self, last_backup: Option<DateTime<Utc>>) -> bool {
-        match last_backup {
-            None => true,
-            Some(last) => {
-                let elapsed = Utc::now() - last;
-                elapsed.num_hours() >= self.auto_interval_hours as i64
-            }
-        }
+    /// Returns when the newest usable backup was made.
+    ///
+    /// Backups dated after `now` were made while the clock was wrong and are
+    /// ignored; otherwise they would stop automatic backups until that date.
+    fn last_backup_time(&self, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, BackupError> {
+        let mut files = self.backup_files()?;
+        files.sort_by_key(|f| std::cmp::Reverse(f.timestamp));
+        // Lazy: normally only the newest file is opened.
+        Ok(files
+            .iter()
+            .filter(|f| f.timestamp <= now)
+            .filter_map(|f| read_backup(&f.path).ok())
+            .map(|data| data.metadata.created_at)
+            .find(|created_at| *created_at <= now))
     }
+
+    /// Lists the backup files without opening them.
+    fn backup_files(&self) -> Result<Vec<BackupFile>, BackupError> {
+        if !self.backup_dir.exists() {
+            return Ok(Vec::new());
+        }
+
+        let mut files = Vec::new();
+        for path in std::fs::read_dir(&self.backup_dir)?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == BACKUP_EXTENSION))
+        {
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Ok(metadata) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            let timestamp = NaiveDateTime::parse_from_str(id, ID_FORMAT)
+                .map(|t| t.and_utc())
+                .or_else(|_| metadata.modified().map(DateTime::from))
+                .unwrap_or_default();
+            files.push(BackupFile {
+                id: id.to_string(),
+                size_bytes: metadata.len(),
+                timestamp,
+                path,
+            });
+        }
+        Ok(files)
+    }
+
+    fn path_of(&self, id: &str) -> PathBuf {
+        self.backup_dir.join(format!("{id}.{BACKUP_EXTENSION}"))
+    }
+
+    /// Returns the path of an existing backup. IDs come from the webview, so
+    /// everything that could lead out of the backup directory is refused.
+    fn existing_path(&self, backup_id: &str) -> Result<PathBuf, BackupError> {
+        let is_plain_name = !backup_id.is_empty()
+            && backup_id
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+        if !is_plain_name {
+            return Err(BackupError::InvalidBackupId(backup_id.to_string()));
+        }
+        let path = self.path_of(backup_id);
+        if !path.exists() {
+            return Err(BackupError::NotFound(backup_id.to_string()));
+        }
+        Ok(path)
+    }
+}
+
+fn read_backup(path: &Path) -> Result<BackupData, BackupError> {
+    let bytes = std::fs::read(path)?;
+    serde_json::from_slice(&bytes).map_err(|e| BackupError::InvalidBackup(e.to_string()))
+}
+
+/// Decides whether an automatic backup should be made at `now`.
+pub fn is_auto_backup_due(
+    preferences: &Preferences,
+    last_backup: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> bool {
+    // The preferences file is not validated on load; 0 would mean "always".
+    let interval = Duration::hours(preferences.backup_interval_hours.max(1).into());
+    preferences.backup_enabled && last_backup.is_none_or(|last| now - last >= interval)
 }
 
 #[cfg(test)]
@@ -233,7 +343,7 @@ mod tests {
     use tempfile::TempDir;
 
     fn make_manager(dir: &TempDir) -> BackupManager {
-        BackupManager::new(dir.path().to_path_buf(), 3)
+        BackupManager::new(dir.path().to_path_buf())
     }
 
     fn sample_combos() -> Vec<Combo> {
@@ -323,55 +433,251 @@ mod tests {
 
     // ── Retention ────────────────────────────────────────────────
 
-    #[test]
-    fn test_enforce_retention() {
-        let dir = TempDir::new().unwrap();
-        let mgr = BackupManager::new(dir.path().to_path_buf(), 2);
-        let prefs = serde_json::json!({});
+    fn prefs_keeping(max_backups: u32) -> Preferences {
+        Preferences {
+            max_backups,
+            ..Default::default()
+        }
+    }
 
-        for _ in 0..4 {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            mgr.create_backup(&sample_combos(), &[], &prefs).unwrap();
+    fn ids(mgr: &BackupManager) -> Vec<String> {
+        mgr.list_backups()
+            .unwrap()
+            .into_iter()
+            .map(|b| b.id)
+            .collect()
+    }
+
+    fn back_up(mgr: &BackupManager, prefs: &Preferences) -> BackupInfo {
+        mgr.back_up_and_prune(&sample_combos(), &sample_groups(), prefs, None)
+            .unwrap()
+    }
+
+    #[test]
+    fn test_back_up_and_prune_includes_preferences() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let prefs = Preferences {
+            excluded_apps: vec!["keepassxc".into()],
+            ..Default::default()
+        };
+
+        let info = back_up(&mgr, &prefs);
+
+        let data = mgr.restore_backup(&info.id).unwrap();
+        assert_eq!(data.preferences().unwrap().unwrap(), prefs);
+    }
+
+    #[test]
+    fn test_back_up_and_prune_keeps_the_newest() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let created: Vec<String> = (0..4)
+            .map(|_| back_up(&mgr, &prefs_keeping(2)).id)
+            .collect();
+
+        assert_eq!(ids(&mgr), vec![created[3].clone(), created[2].clone()]);
+    }
+
+    #[test]
+    fn test_back_up_and_prune_never_removes_the_kept_or_the_new_backup() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let oldest = back_up(&mgr, &prefs_keeping(3)).id;
+        back_up(&mgr, &prefs_keeping(3));
+
+        let new = mgr
+            .back_up_and_prune(&[], &[], &prefs_keeping(1), Some(&oldest))
+            .unwrap();
+
+        assert_eq!(ids(&mgr), vec![new.id, oldest]);
+    }
+
+    #[test]
+    fn test_back_up_and_prune_with_zero_limit_keeps_the_new_backup() {
+        // The preferences file is not validated when it is loaded.
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let new = back_up(&mgr, &prefs_keeping(0)).id;
+        assert_eq!(ids(&mgr), vec![new]);
+    }
+
+    #[test]
+    fn test_back_up_and_prune_leaves_unreadable_files_alone() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let corrupt = dir.path().join("20200101_000000_000.btbackup");
+        std::fs::write(&corrupt, "{ truncated").unwrap();
+        for _ in 0..3 {
+            back_up(&mgr, &prefs_keeping(2));
         }
 
-        let deleted = mgr.enforce_retention().unwrap();
-        assert_eq!(deleted, 2);
+        assert!(corrupt.exists());
+        let valid = mgr.list_backups().unwrap().into_iter().filter(|b| b.valid);
+        assert_eq!(valid.count(), 2);
+    }
+
+    #[test]
+    fn test_backups_created_in_the_same_millisecond_are_all_kept() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        for _ in 0..5 {
+            back_up(&mgr, &prefs_keeping(10));
+        }
+        assert_eq!(ids(&mgr).len(), 5);
+        // Written through a temporary file, which must not be left behind.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 5);
+    }
+
+    // ── Unreadable files ─────────────────────────────────────────
+
+    #[test]
+    fn test_list_backups_flags_unreadable_files() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let good = back_up(&mgr, &Preferences::default()).id;
+        std::fs::write(dir.path().join("20200101_120000_500.btbackup"), "{ cut").unwrap();
+        std::fs::write(dir.path().join("renamed.btbackup"), [0xff, 0xfe]).unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "not a backup").unwrap();
+        std::fs::create_dir(dir.path().join("folder.btbackup")).unwrap();
+
+        let list = mgr.list_backups().unwrap();
+
+        assert_eq!(list.len(), 3);
+        let find = |id: &str| list.iter().find(|b| b.id == id).unwrap();
+        assert!(find(&good).valid);
+        assert!(!find("renamed").valid);
+        let cut = find("20200101_120000_500");
+        assert!(!cut.valid);
+        assert_eq!(cut.combo_count, 0);
+        assert_eq!(cut.timestamp.to_rfc3339(), "2020-01-01T12:00:00.500+00:00");
+
+        assert!(matches!(
+            mgr.restore_backup("renamed"),
+            Err(BackupError::InvalidBackup(_))
+        ));
+        mgr.delete_backup("renamed").unwrap();
         assert_eq!(mgr.list_backups().unwrap().len(), 2);
     }
 
-    #[test]
-    fn test_enforce_retention_no_delete_needed() {
-        let dir = TempDir::new().unwrap();
-        let mgr = make_manager(&dir);
-        let prefs = serde_json::json!({});
+    // ── Preferences in backups ───────────────────────────────────
 
-        mgr.create_backup(&sample_combos(), &[], &prefs).unwrap();
-        let deleted = mgr.enforce_retention().unwrap();
-        assert_eq!(deleted, 0);
-    }
-
-    // ── Auto-Backup Timing ───────────────────────────────────────
-
-    #[test]
-    fn test_should_auto_backup_no_previous() {
-        let dir = TempDir::new().unwrap();
-        let mgr = make_manager(&dir);
-        assert!(mgr.should_auto_backup(None));
+    fn backup_with_preferences(preferences: serde_json::Value) -> BackupData {
+        BackupData {
+            metadata: BackupMetadata {
+                version: "1.0".to_string(),
+                created_at: Utc::now(),
+                app_version: "0.6.3".to_string(),
+            },
+            combos: vec![],
+            groups: vec![],
+            preferences,
+        }
     }
 
     #[test]
-    fn test_should_auto_backup_recent() {
-        let dir = TempDir::new().unwrap();
-        let mgr = make_manager(&dir);
-        assert!(!mgr.should_auto_backup(Some(Utc::now())));
+    fn test_backup_without_preferences() {
+        // Backups up to 0.6.3 contain an empty object here.
+        let data = backup_with_preferences(serde_json::json!({}));
+        assert!(data.preferences().unwrap().is_none());
+        let data = backup_with_preferences(serde_json::Value::Null);
+        assert!(data.preferences().unwrap().is_none());
+
+        let mut json = serde_json::to_value(&data).unwrap();
+        json.as_object_mut().unwrap().remove("preferences");
+        let data: BackupData = serde_json::from_value(json).unwrap();
+        assert!(data.preferences().unwrap().is_none());
     }
 
     #[test]
-    fn test_should_auto_backup_old() {
+    fn test_backup_with_unusable_preferences() {
+        let data = backup_with_preferences(serde_json::json!({ "theme": "plaid" }));
+        assert!(matches!(
+            data.preferences(),
+            Err(BackupError::InvalidBackup(_))
+        ));
+    }
+
+    // ── Automatic backups ────────────────────────────────────────
+
+    fn auto_prefs(backup_enabled: bool, backup_interval_hours: u32) -> Preferences {
+        Preferences {
+            backup_enabled,
+            backup_interval_hours,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_is_auto_backup_due() {
+        let now = Utc::now();
+        let ago = |hours| Some(now - chrono::Duration::hours(hours));
+        let due =
+            |enabled, interval, last| is_auto_backup_due(&auto_prefs(enabled, interval), last, now);
+
+        assert!(due(true, 24, None));
+        assert!(due(true, 24, ago(24)));
+        assert!(due(true, 24, ago(100)));
+        assert!(!due(true, 24, ago(23)));
+        assert!(!due(true, 24, Some(now)));
+        assert!(!due(false, 24, None));
+        assert!(!due(false, 24, ago(100)));
+        // An interval of 0 can only come from a hand-edited file.
+        assert!(!due(true, 0, Some(now)));
+        assert!(due(true, 0, ago(1)));
+    }
+
+    #[test]
+    fn test_auto_backup_if_due_follows_the_interval() {
         let dir = TempDir::new().unwrap();
         let mgr = make_manager(&dir);
-        let old = Utc::now() - chrono::Duration::hours(25);
-        assert!(mgr.should_auto_backup(Some(old)));
+        let (combos, groups) = (sample_combos(), sample_groups());
+        let prefs = auto_prefs(true, 24);
+        let run = |now| {
+            mgr.auto_backup_if_due(&combos, &groups, &prefs, now)
+                .unwrap()
+        };
+
+        let first = run(Utc::now()).expect("no backup exists yet");
+        assert!(run(Utc::now()).is_none());
+        assert!(run(first.timestamp + chrono::Duration::hours(23)).is_none());
+        assert!(run(first.timestamp + chrono::Duration::hours(24)).is_some());
+    }
+
+    #[test]
+    fn test_auto_backup_if_due_respects_the_switch_and_skips_an_empty_library() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let off = auto_prefs(false, 24);
+        let on = auto_prefs(true, 24);
+        let combos = sample_combos();
+
+        assert!(mgr
+            .auto_backup_if_due(&combos, &[], &off, Utc::now())
+            .unwrap()
+            .is_none());
+        // Daily backups of an emptied library would push out the good ones.
+        assert!(mgr
+            .auto_backup_if_due(&[], &sample_groups(), &on, Utc::now())
+            .unwrap()
+            .is_none());
+        assert!(mgr.list_backups().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_auto_backup_if_due_ignores_unreadable_and_future_backups() {
+        let dir = TempDir::new().unwrap();
+        let mgr = make_manager(&dir);
+        let prefs = auto_prefs(true, 24);
+        let now = Utc::now();
+        let recent = (now - chrono::Duration::hours(1)).format("%Y%m%d_%H%M%S_%3f");
+        std::fs::write(dir.path().join(format!("{recent}.btbackup")), "{ cut").unwrap();
+        let combos = sample_combos();
+        let run = |at| mgr.auto_backup_if_due(&combos, &[], &prefs, at).unwrap();
+
+        assert!(run(now).is_some());
+        // The clock was wrong until now: the backup above lies in the future.
+        assert!(run(now - chrono::Duration::days(365)).is_some());
     }
 
     // ── Restore Not Found ────────────────────────────────────────
@@ -457,6 +763,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_backup_ids_cannot_leave_the_backup_directory() {
+        let dir = TempDir::new().unwrap();
+        let backups = dir.path().join("backups");
+        let mgr = BackupManager::new(backups.clone());
+        back_up(&mgr, &Preferences::default());
+        // A valid backup outside the directory that must stay out of reach.
+        let inside = mgr.list_backups().unwrap().remove(0).path;
+        let outside = dir.path().join("outside.btbackup");
+        std::fs::copy(inside, &outside).unwrap();
+        let absolute = dir.path().join("outside");
+
+        for id in [
+            "../outside",
+            "..\\outside",
+            "./../outside",
+            "x/../../outside",
+            "..",
+            ".",
+            "",
+            "C:outside",
+            "outside\0",
+            "%2e%2e%2foutside",
+            absolute.to_str().unwrap(),
+        ] {
+            for result in [mgr.restore_backup(id).map(|_| ()), mgr.delete_backup(id)] {
+                assert!(
+                    matches!(result, Err(BackupError::InvalidBackupId(_))),
+                    "{id:?}: {result:?}"
+                );
+            }
+        }
+        assert!(outside.exists());
+    }
+
     // ── Serialization ────────────────────────────────────────────
 
     #[test]
@@ -467,9 +808,11 @@ mod tests {
             size_bytes: 1024,
             combo_count: 5,
             path: PathBuf::from("/tmp/test.btbackup"),
+            valid: true,
         };
         let json = serde_json::to_string(&info).unwrap();
         assert!(json.contains("sizeBytes"));
         assert!(json.contains("comboCount"));
+        assert!(json.contains("\"valid\":true"));
     }
 }

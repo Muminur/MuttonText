@@ -417,6 +417,18 @@ impl EngineManager {
     }
 }
 
+#[cfg(test)]
+impl EngineManager {
+    /// Returns the snippet the engine would expand for `typed` in `app`.
+    pub fn match_for_testing(&self, typed: &str, app: Option<&str>) -> Option<String> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .expansion_pipeline
+            .process_buffer(typed, app)
+            .map(|m| m.snippet)
+    }
+}
+
 impl Default for EngineManager {
     fn default() -> Self {
         Self::new()

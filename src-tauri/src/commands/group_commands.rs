@@ -1,10 +1,11 @@
 //! Tauri IPC commands for group CRUD operations.
 
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::models::group::Group;
 
+use super::data_commands::auto_backup;
 use super::error::CommandError;
 use super::AppState;
 
@@ -37,6 +38,7 @@ pub fn get_group(state: State<AppState>, id: String) -> Result<Option<Group>, Co
 /// Creates a new group.
 #[tauri::command]
 pub fn create_group(
+    app: AppHandle,
     state: State<AppState>,
     name: String,
     description: String,
@@ -45,14 +47,19 @@ pub fn create_group(
         code: "LOCK_ERROR".to_string(),
         message: "Failed to acquire combo manager lock".to_string(),
     })?;
-    manager
+    let group = manager
         .create_group(name, description)
-        .map_err(CommandError::from)
+        .map_err(CommandError::from)?;
+    drop(manager);
+    auto_backup(&app);
+
+    Ok(group)
 }
 
 /// Updates an existing group. Only provided fields are changed.
 #[tauri::command]
 pub fn update_group(
+    app: AppHandle,
     state: State<AppState>,
     id: String,
     name: Option<String>,
@@ -63,31 +70,51 @@ pub fn update_group(
         code: "LOCK_ERROR".to_string(),
         message: "Failed to acquire combo manager lock".to_string(),
     })?;
-    manager
+    let group = manager
         .update_group(uuid, name, description)
-        .map_err(CommandError::from)
+        .map_err(CommandError::from)?;
+    drop(manager);
+    auto_backup(&app);
+
+    Ok(group)
 }
 
 /// Deletes a group and all its combos.
 #[tauri::command]
-pub fn delete_group(state: State<AppState>, id: String) -> Result<(), CommandError> {
+pub fn delete_group(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+) -> Result<(), CommandError> {
     let uuid = parse_uuid("id", &id)?;
     let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
         code: "LOCK_ERROR".to_string(),
         message: "Failed to acquire combo manager lock".to_string(),
     })?;
-    manager.delete_group(uuid).map_err(CommandError::from)
+    manager.delete_group(uuid).map_err(CommandError::from)?;
+    drop(manager);
+    auto_backup(&app);
+
+    Ok(())
 }
 
 /// Toggles a group's enabled state (and all its combos). Returns the new state.
 #[tauri::command]
-pub fn toggle_group(state: State<AppState>, id: String) -> Result<bool, CommandError> {
+pub fn toggle_group(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+) -> Result<bool, CommandError> {
     let uuid = parse_uuid("id", &id)?;
     let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
         code: "LOCK_ERROR".to_string(),
         message: "Failed to acquire combo manager lock".to_string(),
     })?;
-    manager.toggle_group(uuid).map_err(CommandError::from)
+    let enabled = manager.toggle_group(uuid).map_err(CommandError::from)?;
+    drop(manager);
+    auto_backup(&app);
+
+    Ok(enabled)
 }
 
 #[cfg(test)]

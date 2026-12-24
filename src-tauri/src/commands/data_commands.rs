@@ -1,14 +1,25 @@
 //! Tauri IPC commands for import, export, backup, and update operations.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
+
+use chrono::Utc;
+use tauri::{AppHandle, Manager};
 
 use crate::commands::error::CommandError;
 use crate::managers::backup_manager::{BackupInfo, BackupManager};
 use crate::managers::export_manager::{ExportFormat, ExportManager};
 use crate::managers::import_manager::{
-    ConflictResolution, ImportFormat, ImportManager, ImportPreview, ImportResult,
+    ConflictResolution, ImportFormat, ImportManager, ImportPreview, ImportResult, ParsedImport,
 };
 use crate::managers::update_manager::{UpdateManager, VersionInfo};
+use crate::models::combo::Combo;
+use crate::models::group::Group;
+use crate::models::preferences::Preferences;
+
+use super::combo_commands::reload_engine_combos;
+use super::engine_commands::EngineState;
+use super::preferences_commands::{apply_to_engine, sync_autostart, PreferencesState};
+use super::AppState;
 
 /// State for backup manager, managed by Tauri.
 pub struct BackupState {
@@ -40,13 +51,20 @@ impl From<crate::managers::export_manager::ExportError> for CommandError {
 
 // From<BackupError> for CommandError is now in error.rs (MT-1106)
 
+fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>, CommandError> {
+    mutex.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Internal state is unavailable after an earlier error; please restart the app"
+            .to_string(),
+    })
+}
+
 fn parse_import_format(format: &str) -> Result<ImportFormat, CommandError> {
     match format {
         "beeftextJson" => Ok(ImportFormat::BeeftextJson),
         "beeftextCsv" => Ok(ImportFormat::BeeftextCsv),
         "textExpanderCsv" => Ok(ImportFormat::TextExpanderCsv),
         "muttonTextJson" => Ok(ImportFormat::MuttonTextJson),
-        "auto" => Ok(ImportFormat::MuttonTextJson), // fallback
         _ => Err(CommandError {
             code: "INVALID_FORMAT".to_string(),
             message: format!("Unknown import format: {}", format),
@@ -78,13 +96,141 @@ fn parse_export_format(format: &str) -> Result<ExportFormat, CommandError> {
     }
 }
 
-/// Import combos from the given content string.
-#[tauri::command]
-pub fn import_combos(
-    content: String,
-    format: String,
-    conflict_resolution: String,
+/// What a restore did, for display.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreResult {
+    pub combo_count: usize,
+    pub group_count: usize,
+    /// `false` if the backup has no preferences or they could not be applied.
+    pub preferences_restored: bool,
+    /// Problems that did not stop the restore.
+    pub warnings: Vec<String>,
+}
+
+/// Merges parsed combos into the library and reloads the engine.
+fn import_into_library(
+    app: &AppState,
+    engine: &EngineState,
+    parsed: ParsedImport,
+    conflict: ConflictResolution,
 ) -> Result<ImportResult, CommandError> {
+    let mut result = lock(&app.combo_manager)?.import(parsed, conflict)?;
+    // The combos are saved at this point, so this is not a failed import.
+    if let Err(e) = reload_engine_combos(app, engine) {
+        result.errors.push(e.message);
+    }
+    Ok(result)
+}
+
+/// Copies the state that belongs into a backup, one lock at a time.
+fn current_state(
+    app: &AppState,
+    prefs: &PreferencesState,
+) -> Result<(Vec<Combo>, Vec<Group>, Preferences), CommandError> {
+    let manager = lock(&app.combo_manager)?;
+    let combos = manager.get_all_combos();
+    let groups = manager.get_all_groups();
+    drop(manager);
+    let preferences = lock(&prefs.preferences_manager)?.get().clone();
+    Ok((combos, groups, preferences))
+}
+
+fn back_up_now(
+    app: &AppState,
+    prefs: &PreferencesState,
+    backup: &BackupState,
+) -> Result<BackupInfo, CommandError> {
+    let (combos, groups, preferences) = current_state(app, prefs)?;
+    let manager = lock(&backup.backup_manager)?;
+    Ok(manager.back_up_and_prune(&combos, &groups, &preferences, None)?)
+}
+
+/// Replaces the library, and the preferences if the backup has any, after
+/// backing up the current state.
+fn restore_into_library(
+    app: &AppState,
+    prefs: &PreferencesState,
+    engine: &EngineState,
+    backup: &BackupState,
+    backup_id: &str,
+) -> Result<RestoreResult, CommandError> {
+    let (combos, groups, preferences) = current_state(app, prefs)?;
+    let data = {
+        let manager = lock(&backup.backup_manager)?;
+        let data = manager.restore_backup(backup_id)?;
+        // Nothing is replaced unless this works.
+        manager.back_up_and_prune(&combos, &groups, &preferences, Some(backup_id))?;
+        data
+    };
+
+    let mut warnings = Vec::new();
+    let restored_preferences = data.preferences().map_err(CommandError::from);
+
+    let (combo_count, group_count) = {
+        let mut manager = lock(&app.combo_manager)?;
+        let switched_off = manager.replace_library(data.groups, data.combos)?;
+        if switched_off > 0 {
+            warnings.push(format!(
+                "{switched_off} combo(s) with an invalid keyword or snippet were restored switched off"
+            ));
+        }
+        (
+            manager.get_all_combos().len(),
+            manager.get_all_groups().len(),
+        )
+    };
+    if let Err(e) = reload_engine_combos(app, engine) {
+        warnings.push(e.message);
+    }
+
+    let applied = restored_preferences.and_then(|preferences| {
+        let Some(preferences) = preferences else {
+            return Ok(false);
+        };
+        lock(&prefs.preferences_manager)?.update(preferences.clone())?;
+        apply_to_engine(engine, &preferences)?;
+        Ok(true)
+    });
+    let preferences_restored = applied.unwrap_or_else(|e| {
+        warnings.push(format!("The preferences were not restored: {}", e.message));
+        false
+    });
+
+    Ok(RestoreResult {
+        combo_count,
+        group_count,
+        preferences_restored,
+        warnings,
+    })
+}
+
+fn run_auto_backup(
+    app: &AppState,
+    prefs: &PreferencesState,
+    backup: &BackupState,
+) -> Result<Option<BackupInfo>, CommandError> {
+    let (combos, groups, preferences) = current_state(app, prefs)?;
+    let manager = lock(&backup.backup_manager)?;
+    Ok(manager.auto_backup_if_due(&combos, &groups, &preferences, Utc::now())?)
+}
+
+/// Creates an automatic backup if one is due. Call this at startup and after
+/// saving a change to the library. A failure is only logged, because the
+/// change itself has been saved.
+pub fn auto_backup(app: &AppHandle) {
+    match run_auto_backup(
+        &app.state::<AppState>(),
+        &app.state::<PreferencesState>(),
+        &app.state::<BackupState>(),
+    ) {
+        Ok(Some(info)) => tracing::info!("Created automatic backup {}", info.id),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("Automatic backup failed: {}", e),
+    }
+}
+
+fn parse_import(content: &str, format: &str) -> Result<ParsedImport, CommandError> {
     const MAX_IMPORT_SIZE: usize = 10 * 1024 * 1024; // 10 MB
     if content.len() > MAX_IMPORT_SIZE {
         return Err(CommandError {
@@ -93,21 +239,35 @@ pub fn import_combos(
         });
     }
 
-    let conflict = parse_conflict_resolution(&conflict_resolution)?;
     let fmt = if format == "auto" {
-        ImportManager::detect_format(&content)?
+        ImportManager::detect_format(content)?
     } else {
-        parse_import_format(&format)?
+        parse_import_format(format)?
     };
 
     match fmt {
-        ImportFormat::BeeftextJson => Ok(ImportManager::import_beeftext_json(&content, conflict)?),
-        ImportFormat::BeeftextCsv => Ok(ImportManager::import_beeftext_csv(&content, conflict)?),
-        ImportFormat::TextExpanderCsv => {
-            Ok(ImportManager::import_textexpander_csv(&content, conflict)?)
-        }
-        ImportFormat::MuttonTextJson => Ok(ImportManager::import_muttontext_json(&content)?),
+        ImportFormat::BeeftextJson => Ok(ImportManager::import_beeftext_json(content)?),
+        ImportFormat::BeeftextCsv => Ok(ImportManager::import_beeftext_csv(content)?),
+        ImportFormat::TextExpanderCsv => Ok(ImportManager::import_textexpander_csv(content)?),
+        ImportFormat::MuttonTextJson => Ok(ImportManager::import_muttontext_json(content)?),
     }
+}
+
+/// Import combos from the given content string into the library.
+#[tauri::command]
+pub fn import_combos(
+    content: String,
+    format: String,
+    conflict_resolution: String,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    engine_state: tauri::State<'_, EngineState>,
+) -> Result<ImportResult, CommandError> {
+    let conflict = parse_conflict_resolution(&conflict_resolution)?;
+    let parsed = parse_import(&content, &format)?;
+    let result = import_into_library(&state, &engine_state, parsed, conflict)?;
+    auto_backup(&app);
+    Ok(result)
 }
 
 /// Preview what an import would produce.
@@ -144,45 +304,34 @@ pub fn export_combos(
 /// Create a new backup.
 #[tauri::command]
 pub fn create_backup(
-    state: tauri::State<'_, super::AppState>,
+    state: tauri::State<'_, AppState>,
+    prefs_state: tauri::State<'_, PreferencesState>,
     backup_state: tauri::State<'_, BackupState>,
 ) -> Result<BackupInfo, CommandError> {
-    let combo_mgr = state.combo_manager.lock().map_err(|_| CommandError {
-        code: "INTERNAL_ERROR".to_string(),
-        message: "Lock poisoned".to_string(),
-    })?;
-    let combos = combo_mgr.get_all_combos();
-    let groups = combo_mgr.get_all_groups();
-    let prefs = serde_json::json!({});
-
-    let backup_mgr = backup_state
-        .backup_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "INTERNAL_ERROR".to_string(),
-            message: "Lock poisoned".to_string(),
-        })?;
-    Ok(backup_mgr.create_backup(&combos, &groups, &prefs)?)
+    back_up_now(&state, &prefs_state, &backup_state)
 }
 
-/// Restore a backup by ID.
+/// Restore a backup by ID, replacing the current library and preferences.
 #[tauri::command]
 pub fn restore_backup(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    prefs_state: tauri::State<'_, PreferencesState>,
+    engine_state: tauri::State<'_, EngineState>,
     backup_state: tauri::State<'_, BackupState>,
     backup_id: String,
-) -> Result<serde_json::Value, CommandError> {
-    let backup_mgr = backup_state
-        .backup_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "INTERNAL_ERROR".to_string(),
-            message: "Lock poisoned".to_string(),
-        })?;
-    let data = backup_mgr.restore_backup(&backup_id)?;
-    serde_json::to_value(&data).map_err(|e| CommandError {
-        code: "SERIALIZATION_ERROR".to_string(),
-        message: e.to_string(),
-    })
+) -> Result<RestoreResult, CommandError> {
+    let result = restore_into_library(
+        &state,
+        &prefs_state,
+        &engine_state,
+        &backup_state,
+        &backup_id,
+    )?;
+    if result.preferences_restored {
+        sync_autostart(&app, lock(&prefs_state.preferences_manager)?.get());
+    }
+    Ok(result)
 }
 
 /// List all available backups.
@@ -330,12 +479,29 @@ mod tests {
             imported_count: 5,
             skipped_count: 1,
             errors: vec!["test error".to_string()],
-            combos: Vec::new(),
-            groups: Vec::new(),
         };
         let json = serde_json::to_string(&result).unwrap();
         assert!(json.contains("importedCount"));
         assert!(json.contains("skippedCount"));
+    }
+
+    #[test]
+    fn test_restore_result_serialization_matches_the_frontend_type() {
+        let result = RestoreResult {
+            combo_count: 2,
+            group_count: 1,
+            preferences_restored: true,
+            warnings: vec!["note".to_string()],
+        };
+        assert_eq!(
+            serde_json::to_value(&result).unwrap(),
+            serde_json::json!({
+                "comboCount": 2,
+                "groupCount": 1,
+                "preferencesRestored": true,
+                "warnings": ["note"],
+            })
+        );
     }
 
     // ── ExportFormat Serialization ───────────────────────────────
@@ -380,23 +546,17 @@ mod tests {
     // ── Import/Export commands (no Tauri state) ──────────────────
 
     #[test]
-    fn test_import_combos_command() {
+    fn test_parse_import_with_explicit_format() {
         let content = r#"{"combos":[{"keyword":"sig","snippet":"hello"}],"groups":[]}"#;
-        let result = import_combos(
-            content.to_string(),
-            "beeftextJson".to_string(),
-            "skip".to_string(),
-        )
-        .unwrap();
-        assert_eq!(result.imported_count, 1);
+        let parsed = parse_import(content, "beeftextJson").unwrap();
+        assert_eq!(parsed.combos.len(), 1);
     }
 
     #[test]
-    fn test_import_combos_auto_detect() {
+    fn test_parse_import_auto_detects_format() {
         let content = r#"{"combos":[{"keyword":"sig","snippet":"hello"}],"groups":[]}"#;
-        let result =
-            import_combos(content.to_string(), "auto".to_string(), "skip".to_string()).unwrap();
-        assert_eq!(result.imported_count, 1);
+        let parsed = parse_import(content, "auto").unwrap();
+        assert_eq!(parsed.combos.len(), 1);
     }
 
     #[test]
@@ -409,7 +569,6 @@ mod tests {
     #[test]
     fn test_export_combos_logic() {
         use crate::models::combo::ComboBuilder;
-        use crate::models::group::Group;
 
         let group = Group::new("Test");
         let combo = ComboBuilder::new()
@@ -434,13 +593,9 @@ mod tests {
     // ── Import Size Limit ────────────────────────────────────────
 
     #[test]
-    fn test_import_combos_size_limit() {
+    fn test_parse_import_size_limit() {
         let huge_content = "x".repeat(11 * 1024 * 1024); // 11 MB - exceeds 10 MB limit
-        let result = import_combos(
-            huge_content,
-            "muttonTextJson".to_string(),
-            "skip".to_string(),
-        );
+        let result = parse_import(&huge_content, "muttonTextJson");
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert_eq!(err.code, "VALIDATION_ERROR");
@@ -458,14 +613,308 @@ mod tests {
     }
 
     #[test]
-    fn test_import_combos_within_size_limit() {
+    fn test_parse_import_within_size_limit() {
         let content = r#"{"combos":[],"groups":[]}"#;
         // This is well within the 10 MB limit
-        let result = import_combos(
-            content.to_string(),
-            "muttonTextJson".to_string(),
-            "skip".to_string(),
-        );
-        assert!(result.is_ok());
+        assert!(parse_import(content, "muttonTextJson").is_ok());
+    }
+
+    // ── Commands that change the library ─────────────────────────
+
+    use crate::managers::combo_manager::ComboManager;
+    use crate::managers::combo_storage::ComboStorage;
+    use crate::managers::engine_manager::EngineManager;
+    use crate::managers::preferences_manager::PreferencesManager;
+    use crate::models::matching::MatchingMode;
+
+    /// The managed state of an app whose files live in a temporary directory.
+    struct TestApp {
+        dir: tempfile::TempDir,
+        app: AppState,
+        prefs: PreferencesState,
+        engine: EngineState,
+        backup: BackupState,
+    }
+
+    impl TestApp {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let combos = ComboStorage::new(dir.path().join("combos.json"));
+            let prefs = PreferencesManager::new(dir.path().join("preferences.json"));
+            Self {
+                app: AppState {
+                    combo_manager: Mutex::new(ComboManager::new(combos).unwrap()),
+                },
+                prefs: PreferencesState {
+                    preferences_manager: Mutex::new(prefs.unwrap()),
+                },
+                engine: EngineState {
+                    engine: Mutex::new(EngineManager::new()),
+                },
+                backup: BackupState {
+                    backup_manager: Mutex::new(BackupManager::new(dir.path().join("backups"))),
+                },
+                dir,
+            }
+        }
+
+        fn add_combo(&self, keyword: &str, snippet: &str) {
+            let mut mgr = self.app.combo_manager.lock().unwrap();
+            let gid = mgr.ensure_default_group().unwrap().id;
+            mgr.create_combo(
+                keyword.into(),
+                keyword.into(),
+                snippet.into(),
+                gid,
+                MatchingMode::Strict,
+                false,
+            )
+            .unwrap();
+        }
+
+        fn set_prefs(&self, prefs: Preferences) {
+            let mut mgr = self.prefs.preferences_manager.lock().unwrap();
+            mgr.update(prefs).unwrap();
+        }
+
+        fn keywords(&self) -> Vec<String> {
+            let mgr = self.app.combo_manager.lock().unwrap();
+            mgr.get_all_combos()
+                .into_iter()
+                .map(|c| c.keyword)
+                .collect()
+        }
+
+        fn keywords_on_disk(&self) -> Vec<String> {
+            let storage = ComboStorage::new(self.dir.path().join("combos.json"));
+            let library = storage.load().unwrap();
+            library.combos.into_iter().map(|c| c.keyword).collect()
+        }
+
+        fn expand(&self, typed: &str, app: Option<&str>) -> Option<String> {
+            let engine = self.engine.engine.lock().unwrap();
+            engine.match_for_testing(typed, app)
+        }
+
+        fn backups(&self) -> Vec<BackupInfo> {
+            let mgr = self.backup.backup_manager.lock().unwrap();
+            mgr.list_backups().unwrap()
+        }
+
+        fn back_up(&self) -> BackupInfo {
+            back_up_now(&self.app, &self.prefs, &self.backup).unwrap()
+        }
+
+        fn restore(&self, id: &str) -> Result<RestoreResult, CommandError> {
+            restore_into_library(&self.app, &self.prefs, &self.engine, &self.backup, id)
+        }
+    }
+
+    #[test]
+    fn test_import_reaches_library_disk_and_engine() {
+        let t = TestApp::new();
+        t.add_combo("sig", "old");
+        let content = "Abbreviation,Content,Label\nsig,new,Sig\naddr,street,Addr";
+        let parsed = parse_import(content, "textExpanderCsv").unwrap();
+
+        let result =
+            import_into_library(&t.app, &t.engine, parsed, ConflictResolution::Overwrite).unwrap();
+
+        assert_eq!((result.imported_count, result.skipped_count), (2, 0));
+        assert_eq!(t.keywords(), ["sig", "addr"]);
+        assert_eq!(t.keywords_on_disk(), ["sig", "addr"]);
+        assert_eq!(t.expand("addr", None).as_deref(), Some("street"));
+        assert_eq!(t.expand("sig", None).as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn test_muttontext_json_import_honours_the_conflict_option() {
+        let source = TestApp::new();
+        source.add_combo("sig", "new");
+        let mgr = source.app.combo_manager.lock().unwrap();
+        let json =
+            ExportManager::export_muttontext_json(&mgr.get_all_combos(), &mgr.get_all_groups())
+                .unwrap();
+
+        for (option, keywords, sig) in [
+            ("skip", vec!["sig"], "old"),
+            ("overwrite", vec!["sig"], "new"),
+            ("rename", vec!["sig", "sig2"], "old"),
+        ] {
+            let t = TestApp::new();
+            t.add_combo("sig", "old");
+            let parsed = parse_import(&json, "auto").unwrap();
+            let conflict = parse_conflict_resolution(option).unwrap();
+            import_into_library(&t.app, &t.engine, parsed, conflict).unwrap();
+            assert_eq!(t.keywords(), keywords, "{option}");
+            assert_eq!(t.expand("sig", None).as_deref(), Some(sig), "{option}");
+            let renamed = (option == "rename").then_some("new");
+            assert_eq!(t.expand("sig2", None).as_deref(), renamed, "{option}");
+        }
+    }
+
+    #[test]
+    fn test_backup_contains_preferences_and_obeys_max_backups() {
+        let t = TestApp::new();
+        t.add_combo("sig", "text");
+        let prefs = Preferences {
+            max_backups: 2,
+            excluded_apps: vec!["keepassxc".into()],
+            ..Default::default()
+        };
+        t.set_prefs(prefs.clone());
+        for _ in 0..4 {
+            t.back_up();
+        }
+
+        let backups = t.backups();
+        assert_eq!(backups.len(), 2);
+        let mgr = t.backup.backup_manager.lock().unwrap();
+        let data = mgr.restore_backup(&backups[0].id).unwrap();
+        assert_eq!(data.preferences().unwrap(), Some(prefs));
+    }
+
+    #[test]
+    fn test_restore_replaces_library_and_preferences_everywhere() {
+        let t = TestApp::new();
+        t.add_combo("aa", "first");
+        t.set_prefs(Preferences {
+            excluded_apps: vec!["keepassxc".into()],
+            ..Default::default()
+        });
+        let backup = t.back_up();
+        {
+            let mut mgr = t.app.combo_manager.lock().unwrap();
+            let id = mgr.get_all_combos()[0].id;
+            mgr.delete_combo(id).unwrap();
+        }
+        t.add_combo("bb", "second");
+        t.set_prefs(Preferences::default());
+
+        let result = t.restore(&backup.id).unwrap();
+
+        assert_eq!((result.combo_count, result.group_count), (1, 1));
+        assert!(result.preferences_restored);
+        assert_eq!(result.warnings, Vec::<String>::new());
+        assert_eq!(t.keywords(), ["aa"]);
+        assert_eq!(t.keywords_on_disk(), ["aa"]);
+        let on_disk = PreferencesManager::load(&t.dir.path().join("preferences.json")).unwrap();
+        assert_eq!(on_disk.excluded_apps, ["keepassxc"]);
+        assert_eq!(t.expand("aa", None).as_deref(), Some("first"));
+        assert_eq!(t.expand("aa", Some("KeePassXC")), None);
+        assert_eq!(t.expand("bb", None), None);
+    }
+
+    #[test]
+    fn test_restore_saves_the_current_state_first() {
+        let t = TestApp::new();
+        t.set_prefs(Preferences {
+            max_backups: 1,
+            ..Default::default()
+        });
+        t.add_combo("aa", "first");
+        let backup = t.back_up();
+        t.add_combo("bb", "second");
+
+        t.restore(&backup.id).unwrap();
+        assert_eq!(t.keywords(), ["aa"]);
+
+        // Neither the restored backup nor the safety copy was pruned.
+        let backups = t.backups();
+        assert_eq!(backups.len(), 2);
+        assert_eq!(backups[1].id, backup.id);
+        t.restore(&backups[0].id).unwrap();
+        assert_eq!(t.keywords(), ["aa", "bb"]);
+    }
+
+    #[test]
+    fn test_restore_old_backup_without_preferences_keeps_the_current_ones() {
+        let t = TestApp::new();
+        t.add_combo("aa", "first");
+        let backup = {
+            let combos = t.app.combo_manager.lock().unwrap().get_all_combos();
+            let groups = t.app.combo_manager.lock().unwrap().get_all_groups();
+            let mgr = t.backup.backup_manager.lock().unwrap();
+            mgr.create_backup(&combos, &groups, &serde_json::json!({}))
+                .unwrap()
+        };
+        t.add_combo("bb", "second");
+        t.set_prefs(Preferences {
+            play_sound: true,
+            ..Default::default()
+        });
+
+        let result = t.restore(&backup.id).unwrap();
+
+        assert_eq!(t.keywords(), ["aa"]);
+        assert!(!result.preferences_restored);
+        assert_eq!(result.warnings, Vec::<String>::new());
+        assert!(t.prefs.preferences_manager.lock().unwrap().get().play_sound);
+    }
+
+    #[test]
+    fn test_restore_with_unusable_preferences_restores_the_library_and_warns() {
+        let t = TestApp::new();
+        t.add_combo("aa", "first");
+        let combos = t.app.combo_manager.lock().unwrap().get_all_combos();
+        for prefs in [
+            serde_json::json!({ "theme": "plaid" }),
+            serde_json::to_value(Preferences {
+                max_backups: 0,
+                ..Default::default()
+            })
+            .unwrap(),
+        ] {
+            let backup = {
+                let mgr = t.backup.backup_manager.lock().unwrap();
+                mgr.create_backup(&combos, &[], &prefs).unwrap()
+            };
+            let result = t.restore(&backup.id).unwrap();
+            assert_eq!(result.combo_count, 1);
+            assert!(!result.preferences_restored);
+            assert_eq!(result.warnings.len(), 1);
+        }
+        let mgr = t.prefs.preferences_manager.lock().unwrap();
+        assert_eq!(*mgr.get(), Preferences::default());
+    }
+
+    #[test]
+    fn test_restore_of_a_bad_backup_changes_nothing() {
+        let t = TestApp::new();
+        t.add_combo("aa", "first");
+        let backups = t.dir.path().join("backups");
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::write(backups.join("cut.btbackup"), "{ cut").unwrap();
+
+        for (id, code) in [
+            ("cut", "BACKUP_INVALID"),
+            ("missing", "BACKUP_NOT_FOUND"),
+            ("../combos", "BACKUP_INVALID_ID"),
+        ] {
+            assert_eq!(t.restore(id).unwrap_err().code, code);
+        }
+        assert_eq!(t.keywords(), ["aa"]);
+        assert_eq!(t.backups().len(), 1);
+    }
+
+    #[test]
+    fn test_auto_backup_runs_only_when_due() {
+        let t = TestApp::new();
+        let run = || run_auto_backup(&t.app, &t.prefs, &t.backup).unwrap();
+        assert!(run().is_none(), "nothing to back up yet");
+        t.add_combo("aa", "first");
+        assert!(run().is_some());
+        assert!(run().is_none(), "the last one is recent");
+        assert_eq!(t.backups().len(), 1);
+
+        let off = TestApp::new();
+        off.add_combo("aa", "first");
+        off.set_prefs(Preferences {
+            backup_enabled: false,
+            ..Default::default()
+        });
+        assert!(run_auto_backup(&off.app, &off.prefs, &off.backup)
+            .unwrap()
+            .is_none());
     }
 }

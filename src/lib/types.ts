@@ -208,6 +208,18 @@ export interface BackupInfo {
   timestamp: string;
   sizeBytes: number;
   comboCount: number;
+  /** False if the file cannot be read as a backup; it can only be deleted */
+  valid: boolean;
+}
+
+/** What restoring a backup did */
+export interface RestoreResult {
+  comboCount: number;
+  groupCount: number;
+  /** False if the backup has no preferences or they could not be applied */
+  preferencesRestored: boolean;
+  /** Problems that did not stop the restore */
+  warnings: string[];
 }
 
 // ========================================

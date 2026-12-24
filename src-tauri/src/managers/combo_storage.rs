@@ -156,7 +156,7 @@ fn migrate_combo_library_step(_value: Value, version: u32) -> Result<Value, Stor
 /// 2. Fsyncs the temp file.
 /// 3. Renames the temp file to the target path (atomic on the same filesystem).
 /// 4. Acquires an exclusive lock on the temp file during write.
-fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), StorageError> {
+pub(crate) fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), StorageError> {
     let tmp_path = path.with_extension("tmp");
 
     // Ensure parent directory exists.

@@ -72,13 +72,13 @@ impl ExportManager {
                 .find(|g| g.id == combo.group_id)
                 .map(|g| g.name.as_str())
                 .unwrap_or("");
-            out.push_str(&csv_escape(group_name));
+            out.push_str(&csv_escape_guarded(group_name));
             out.push(',');
-            out.push_str(&csv_escape(&combo.keyword));
+            out.push_str(&csv_escape_guarded(&combo.keyword));
             out.push(',');
-            out.push_str(&csv_escape(&combo.name));
+            out.push_str(&csv_escape_guarded(&combo.name));
             out.push(',');
-            out.push_str(&csv_escape(&combo.description));
+            out.push_str(&csv_escape_guarded(&combo.description));
             out.push('\n');
         }
         Ok(out)
@@ -98,32 +98,28 @@ impl ExportManager {
     }
 }
 
-/// Escape a field for CSV output. Quotes the field if it contains commas,
-/// quotes, or newlines. Prevents CSV injection by prefixing dangerous characters.
+/// Escapes a field for CSV output (RFC 4180).
+///
+/// Leading and trailing whitespace is quoted as well, because importers
+/// (including ours) trim unquoted fields.
 fn csv_escape(field: &str) -> String {
-    // Prevent CSV injection - prefix dangerous characters with single quote
-    let needs_injection_protection = if let Some(first_char) = field.chars().next() {
-        first_char == '='
-            || first_char == '+'
-            || first_char == '-'
-            || first_char == '@'
-            || first_char == '\t'
-            || first_char == '\r'
-    } else {
-        false
-    };
-
-    let result = if field.contains(',') || field.contains('"') || field.contains('\n') {
-        let escaped = field.replace('"', "\"\"");
-        format!("\"{}\"", escaped)
+    if field.contains([',', '"', '\n', '\r']) || field.trim() != field {
+        format!("\"{}\"", field.replace('"', "\"\""))
     } else {
         field.to_string()
-    };
+    }
+}
 
-    if needs_injection_protection {
-        format!("'{}", result)
+/// Like `csv_escape`, for files that are meant to be opened in a spreadsheet:
+/// a leading apostrophe stops fields such as `=1+1` from running as formulas.
+///
+/// This changes the text, so it must not be used for formats that are imported
+/// again. The TextExpander export therefore leaves such fields as they are.
+fn csv_escape_guarded(field: &str) -> String {
+    if field.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("\"'{}\"", field.replace('"', "\"\""))
     } else {
-        result
+        csv_escape(field)
     }
 }
 
@@ -234,42 +230,59 @@ mod tests {
         assert_eq!(csv_escape("line1\nline2"), "\"line1\nline2\"");
     }
 
+    #[test]
+    fn test_csv_escape_carriage_return() {
+        assert_eq!(csv_escape("line1\rline2"), "\"line1\rline2\"");
+    }
+
+    #[test]
+    fn test_csv_escape_surrounding_whitespace() {
+        assert_eq!(csv_escape("-- "), "\"-- \"");
+        assert_eq!(csv_escape("\tdata"), "\"\tdata\"");
+    }
+
+    #[test]
+    fn test_csv_escape_leaves_formula_characters_alone() {
+        for field in ["=1+1", "+1+1", "-1-1", "@SUM(A1:A10)"] {
+            assert_eq!(csv_escape(field), field);
+        }
+    }
+
     // ── CSV Injection Prevention ─────────────────────────────────
 
     #[test]
-    fn test_csv_escape_formula_injection_equals() {
-        assert_eq!(csv_escape("=1+1"), "'=1+1");
+    fn test_csv_escape_guarded_quotes_the_guard() {
+        assert_eq!(csv_escape_guarded("=1+1"), "\"'=1+1\"");
+        assert_eq!(csv_escape_guarded("+1+1"), "\"'+1+1\"");
+        assert_eq!(csv_escape_guarded("-1-1"), "\"'-1-1\"");
+        assert_eq!(csv_escape_guarded("@SUM(A1:A10)"), "\"'@SUM(A1:A10)\"");
+        assert_eq!(csv_escape_guarded("\tdata"), "\"'\tdata\"");
+        assert_eq!(csv_escape_guarded("\rdata"), "\"'\rdata\"");
+        assert_eq!(csv_escape_guarded("=1,2"), "\"'=1,2\"");
+        assert_eq!(csv_escape_guarded("=\"a\""), "\"'=\"\"a\"\"\"");
     }
 
     #[test]
-    fn test_csv_escape_formula_injection_plus() {
-        assert_eq!(csv_escape("+1+1"), "'+1+1");
+    fn test_csv_escape_guarded_leaves_safe_fields_alone() {
+        assert_eq!(csv_escape_guarded("hello"), "hello");
+        assert_eq!(csv_escape_guarded("a, b"), "\"a, b\"");
+        assert_eq!(csv_escape_guarded(""), "");
     }
 
     #[test]
-    fn test_csv_escape_formula_injection_minus() {
-        assert_eq!(csv_escape("-1-1"), "'-1-1");
-    }
-
-    #[test]
-    fn test_csv_escape_formula_injection_at() {
-        assert_eq!(csv_escape("@SUM(A1:A10)"), "'@SUM(A1:A10)");
-    }
-
-    #[test]
-    fn test_csv_escape_formula_injection_tab() {
-        assert_eq!(csv_escape("\tdata"), "'\tdata");
-    }
-
-    #[test]
-    fn test_csv_escape_formula_injection_carriage_return() {
-        assert_eq!(csv_escape("\rdata"), "'\rdata");
-    }
-
-    #[test]
-    fn test_csv_escape_formula_with_comma() {
-        // Should quote AND prefix with single quote
-        assert_eq!(csv_escape("=1,2"), "'\"=1,2\"");
+    fn test_cheatsheet_guards_formulas_and_textexpander_does_not() {
+        let combo = test_combo("=1+1", "- a, b", "-name", uuid::Uuid::nil());
+        let combos = [combo];
+        let cheatsheet = ExportManager::export_cheatsheet_csv(&combos, &[]).unwrap();
+        assert!(
+            cheatsheet.ends_with(",\"'=1+1\",\"'-name\",\n"),
+            "{cheatsheet}"
+        );
+        let textexpander = ExportManager::export_textexpander_csv(&combos).unwrap();
+        assert!(
+            textexpander.ends_with("\n=1+1,\"- a, b\",-name\n"),
+            "{textexpander}"
+        );
     }
 
     // ── export_to_format ─────────────────────────────────────────

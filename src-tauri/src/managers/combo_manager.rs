@@ -3,11 +3,14 @@
 //! `ComboManager` wraps a `ComboLibrary` and provides CRUD operations
 //! for combos and groups, with persistence via `ComboStorage`.
 
+use std::collections::{HashMap, HashSet};
+
 use chrono::Utc;
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::managers::combo_storage::ComboStorage;
+use crate::managers::import_manager::{ConflictResolution, ImportResult, ParsedImport};
 use crate::managers::storage::StorageError;
 use crate::models::combo::{Combo, ComboBuilder, ComboValidationError};
 use crate::models::group::Group;
@@ -326,6 +329,163 @@ impl ComboManager {
         Ok(new_state)
     }
 
+    // ── Bulk operations ─────────────────────────────────────────────
+
+    /// Merges parsed combos into the library and saves it once.
+    ///
+    /// Combos are validated like hand-created ones; invalid ones are skipped
+    /// and reported. `conflict` decides about keywords that already exist in
+    /// the library or earlier in the file. If saving fails nothing changes.
+    pub fn import(
+        &mut self,
+        parsed: ParsedImport,
+        conflict: ConflictResolution,
+    ) -> Result<ImportResult, ComboManagerError> {
+        let mut result = ImportResult {
+            imported_count: 0,
+            skipped_count: parsed.skipped_count,
+            errors: parsed.errors,
+        };
+        let mut library = self.library.clone();
+        let now = Utc::now();
+
+        // Positions in `library.combos`; the first combo wins for a keyword.
+        let mut by_keyword: HashMap<String, usize> = HashMap::new();
+        let mut by_id: HashMap<Uuid, usize> = HashMap::new();
+        for (i, combo) in library.combos.iter().enumerate() {
+            by_keyword.entry(combo.keyword.clone()).or_insert(i);
+            by_id.insert(combo.id, i);
+        }
+        let mut written: HashSet<usize> = HashSet::new();
+        // Keywords that a renamed combo must not get, in lower case.
+        let mut taken: HashSet<String> = library
+            .combos
+            .iter()
+            .chain(&parsed.combos)
+            .map(|c| c.keyword.to_lowercase())
+            .collect();
+
+        // Library groups for the group IDs used in the file, filled on demand
+        // so that no group is created for combos that end up being skipped.
+        let mut group_ids: HashMap<Uuid, Option<Uuid>> = HashMap::new();
+        let used_groups: HashSet<Uuid> = parsed.combos.iter().map(|c| c.group_id).collect();
+
+        for mut combo in parsed.combos {
+            if let Err(e) = combo.validate() {
+                let keyword = &combo.keyword;
+                result.errors.push(format!("Combo '{keyword}': {e}"));
+                result.skipped_count += 1;
+                continue;
+            }
+
+            // Prefer the very same combo if several share the keyword.
+            let existing = by_id
+                .get(&combo.id)
+                .filter(|&&i| library.combos[i].keyword == combo.keyword)
+                .or_else(|| by_keyword.get(&combo.keyword))
+                .copied();
+            if existing.is_some() && conflict == ConflictResolution::Skip {
+                result.skipped_count += 1;
+                continue;
+            }
+
+            let group_id = *group_ids.entry(combo.group_id).or_insert_with(|| {
+                match parsed.groups.iter().find(|g| g.id == combo.group_id) {
+                    Some(group) => find_or_add_group(&mut library.groups, group),
+                    None => {
+                        let known = library.groups.iter().any(|g| g.id == combo.group_id);
+                        known.then_some(combo.group_id)
+                    }
+                }
+            });
+
+            if let (Some(i), ConflictResolution::Overwrite) = (existing, conflict) {
+                let old = &library.combos[i];
+                library.combos[i] = Combo {
+                    id: old.id,
+                    group_id: group_id.unwrap_or(old.group_id),
+                    use_count: old.use_count,
+                    last_used: old.last_used,
+                    created_at: old.created_at,
+                    modified_at: now,
+                    ..combo
+                };
+                // Replacing an entry of this same file does not add another one.
+                if written.insert(i) {
+                    result.imported_count += 1;
+                } else {
+                    result.skipped_count += 1;
+                }
+                continue;
+            }
+
+            if existing.is_some() {
+                combo.keyword = unused_keyword(&combo.keyword, &taken);
+                taken.insert(combo.keyword.to_lowercase());
+            }
+            combo.group_id = group_id.unwrap_or_else(|| default_group(&mut library).id);
+            if combo.id.is_nil() || by_id.contains_key(&combo.id) {
+                combo.id = Uuid::new_v4();
+            }
+            let i = library.combos.len();
+            by_keyword.insert(combo.keyword.clone(), i);
+            by_id.insert(combo.id, i);
+            written.insert(i);
+            library.add_combo(combo);
+            result.imported_count += 1;
+        }
+
+        // Groups that were already empty in the file.
+        for group in parsed.groups {
+            if !used_groups.contains(&group.id) {
+                find_or_add_group(&mut library.groups, &group);
+            }
+        }
+
+        self.save_and_use(library)?;
+        Ok(result)
+    }
+
+    /// Replaces the whole library, e.g. with the contents of a backup, and saves
+    /// it. If saving fails nothing changes.
+    ///
+    /// Every combo is kept, but references are repaired and combos that fail
+    /// validation are switched off: a one-letter loose keyword, for example, would
+    /// expand inside almost every word. Returns how many were switched off.
+    pub fn replace_library(
+        &mut self,
+        groups: Vec<Group>,
+        combos: Vec<Combo>,
+    ) -> Result<usize, ComboManagerError> {
+        let mut library = ComboLibrary {
+            version: self.library.version.clone(),
+            groups,
+            combos,
+        };
+        let mut seen = HashSet::new();
+        library.groups.retain(|g| seen.insert(g.id));
+        let default_id = default_group(&mut library).id;
+        let group_ids: HashSet<Uuid> = library.groups.iter().map(|g| g.id).collect();
+
+        let mut switched_off = 0;
+        let mut seen = HashSet::new();
+        for combo in &mut library.combos {
+            if !group_ids.contains(&combo.group_id) {
+                combo.group_id = default_id;
+            }
+            if !seen.insert(combo.id) {
+                combo.id = Uuid::new_v4();
+            }
+            if combo.enabled && combo.validate().is_err() {
+                combo.enabled = false;
+                switched_off += 1;
+            }
+        }
+
+        self.save_and_use(library)?;
+        Ok(switched_off)
+    }
+
     // ── Utility ────────────────────────────────────────────────────
 
     /// Check if a keyword is unique across all combos.
@@ -342,12 +502,11 @@ impl ComboManager {
     /// Ensures a "Default" group exists. Creates one if none exists.
     /// Returns the default group.
     pub fn ensure_default_group(&mut self) -> Result<Group, ComboManagerError> {
-        if let Some(group) = self.library.groups.iter().find(|g| g.name == "Default") {
-            return Ok(group.clone());
+        let group_count = self.library.groups.len();
+        let group = default_group(&mut self.library).clone();
+        if self.library.groups.len() != group_count {
+            self.persist()?;
         }
-        let group = Group::new("Default".to_string());
-        self.library.add_group(group.clone());
-        self.storage.save(&self.library)?;
         Ok(group)
     }
 
@@ -356,6 +515,13 @@ impl ComboManager {
     /// Persists the current library state to disk.
     fn persist(&self) -> Result<(), ComboManagerError> {
         self.storage.save(&self.library)?;
+        Ok(())
+    }
+
+    /// Saves `library` and only then makes it the current one.
+    fn save_and_use(&mut self, library: ComboLibrary) -> Result<(), ComboManagerError> {
+        self.storage.save(&library)?;
+        self.library = library;
         Ok(())
     }
 
@@ -412,6 +578,54 @@ impl ComboManager {
     pub fn library_mut_for_testing(&mut self) -> &mut ComboLibrary {
         &mut self.library
     }
+}
+
+/// Returns the "Default" group, adding it if there is none.
+fn default_group(library: &mut ComboLibrary) -> &Group {
+    let index = match library.groups.iter().position(|g| g.name == "Default") {
+        Some(index) => index,
+        None => {
+            library.add_group(Group::new("Default"));
+            library.groups.len() - 1
+        }
+    };
+    &library.groups[index]
+}
+
+/// Returns the ID of the library group with the same name as the imported
+/// `group`, adding a copy if there is none. Nameless groups give `None`.
+fn find_or_add_group(groups: &mut Vec<Group>, group: &Group) -> Option<Uuid> {
+    let name = group.name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    if let Some(existing) = groups.iter().find(|g| g.name == name) {
+        return Some(existing.id);
+    }
+    let mut group = Group {
+        name: name.to_string(),
+        ..group.clone()
+    };
+    if group.id.is_nil() || groups.iter().any(|g| g.id == group.id) {
+        group.id = Uuid::new_v4();
+    }
+    let id = group.id;
+    groups.push(group);
+    Some(id)
+}
+
+/// Appends the first number from 2 on that makes `keyword` unused. `taken`
+/// holds lower-case keywords.
+///
+/// Only letters and digits can be part of a typed keyword: the input manager
+/// clears its buffer on punctuation, so "sig-2" could never expand.
+/// Matching runs on every key press, so "sig2" can only be typed in full while
+/// "sig" itself is switched off or renamed.
+fn unused_keyword(keyword: &str, taken: &HashSet<String>) -> String {
+    (2..)
+        .map(|n| format!("{keyword}{n}"))
+        .find(|candidate| !taken.contains(&candidate.to_lowercase()))
+        .expect("the range is endless")
 }
 
 #[cfg(test)]
@@ -759,5 +973,365 @@ mod tests {
             false,
         );
         assert!(result.is_err());
+    }
+
+    // ── Import and restore ──────────────────────────────────────
+
+    /// A manager with a "Default" group holding "sig" -> "old", and its file.
+    fn library_with_sig() -> (tempfile::TempDir, std::path::PathBuf, ComboManager) {
+        let tmp = tempdir().expect("tempdir");
+        let path = tmp.path().join("combos.json");
+        let mut mgr = ComboManager::new(ComboStorage::new(path.clone())).unwrap();
+        let gid = default_group_id(&mgr);
+        mgr.create_combo(
+            "Sig".into(),
+            "sig".into(),
+            "old".into(),
+            gid,
+            MatchingMode::Strict,
+            false,
+        )
+        .unwrap();
+        (tmp, path, mgr)
+    }
+
+    fn combo(keyword: &str, snippet: &str, group_id: Uuid) -> Combo {
+        ComboBuilder::new()
+            .name(keyword)
+            .keyword(keyword)
+            .snippet(snippet)
+            .group_id(group_id)
+            .build()
+            .unwrap()
+    }
+
+    fn parsed(combos: Vec<Combo>, groups: Vec<Group>) -> ParsedImport {
+        ParsedImport {
+            combos,
+            groups,
+            ..Default::default()
+        }
+    }
+
+    fn pairs(mgr: &ComboManager) -> Vec<(String, String)> {
+        mgr.get_all_combos()
+            .into_iter()
+            .map(|c| (c.keyword, c.snippet))
+            .collect()
+    }
+
+    fn pair(keyword: &str, snippet: &str) -> (String, String) {
+        (keyword.to_string(), snippet.to_string())
+    }
+
+    #[test]
+    fn test_import_skip_keeps_existing_and_persists_new() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let combos = vec![
+            combo("sig", "new", Uuid::nil()),
+            combo("addr", "street", Uuid::nil()),
+        ];
+
+        let result = mgr
+            .import(parsed(combos, vec![]), ConflictResolution::Skip)
+            .unwrap();
+
+        assert_eq!((result.imported_count, result.skipped_count), (1, 1));
+        assert!(result.errors.is_empty());
+        let expected = vec![pair("sig", "old"), pair("addr", "street")];
+        assert_eq!(pairs(&mgr), expected);
+        let reloaded = ComboManager::new(ComboStorage::new(path)).unwrap();
+        assert_eq!(pairs(&reloaded), expected);
+    }
+
+    #[test]
+    fn test_import_overwrite_replaces_existing_in_place() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let before = mgr.get_all_combos()[0].clone();
+        mgr.library_mut_for_testing().combos[0].use_count = 7;
+
+        let result = mgr
+            .import(
+                parsed(vec![combo("sig", "new", Uuid::nil())], vec![]),
+                ConflictResolution::Overwrite,
+            )
+            .unwrap();
+
+        assert_eq!((result.imported_count, result.skipped_count), (1, 0));
+        let after = mgr.get_all_combos();
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].snippet, "new");
+        assert_eq!(after[0].id, before.id);
+        assert_eq!(after[0].created_at, before.created_at);
+        assert_eq!(after[0].use_count, 7);
+        // The file names no group, so the combo stays where the user put it.
+        assert_eq!(after[0].group_id, before.group_id);
+        let reloaded = ComboManager::new(ComboStorage::new(path)).unwrap();
+        assert_eq!(pairs(&reloaded), vec![pair("sig", "new")]);
+    }
+
+    #[test]
+    fn test_import_overwrite_own_export_updates_each_duplicate_keyword() {
+        let (_tmp, _path, mut mgr) = library_with_sig();
+        let first = mgr.get_all_combos()[0].clone();
+        let second = mgr.duplicate_combo(first.id).unwrap();
+        let mut exported = mgr.get_all_combos();
+        exported[0].snippet = "first".into();
+        exported[1].snippet = "second".into();
+
+        let result = mgr
+            .import(parsed(exported, vec![]), ConflictResolution::Overwrite)
+            .unwrap();
+
+        assert_eq!((result.imported_count, result.skipped_count), (2, 0));
+        assert_eq!(mgr.get_combo(first.id).unwrap().snippet, "first");
+        assert_eq!(mgr.get_combo(second.id).unwrap().snippet, "second");
+    }
+
+    #[test]
+    fn test_import_rename_only_renames_conflicts() {
+        let (_tmp, _path, mut mgr) = library_with_sig();
+        let combos = vec![
+            combo("sig", "new", Uuid::nil()),
+            combo("addr", "street", Uuid::nil()),
+            combo("sig", "newer", Uuid::nil()),
+        ];
+
+        let result = mgr
+            .import(parsed(combos, vec![]), ConflictResolution::Rename)
+            .unwrap();
+
+        assert_eq!((result.imported_count, result.skipped_count), (3, 0));
+        assert_eq!(
+            pairs(&mgr),
+            vec![
+                pair("sig", "old"),
+                pair("sig2", "new"),
+                pair("addr", "street"),
+                pair("sig3", "newer"),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_import_rename_avoids_every_keyword_in_library_and_file() {
+        let (_tmp, _path, mut mgr) = library_with_sig();
+        let gid = default_group_id(&mgr);
+        mgr.library_mut_for_testing()
+            .add_combo(combo("SIG2", "upper", gid));
+        // "Sig3" comes later in the file and has to keep its own keyword.
+        let combos = vec![
+            combo("sig", "new", Uuid::nil()),
+            combo("Sig3", "own", Uuid::nil()),
+        ];
+
+        mgr.import(parsed(combos, vec![]), ConflictResolution::Rename)
+            .unwrap();
+
+        assert_eq!(
+            pairs(&mgr),
+            vec![
+                pair("sig", "old"),
+                pair("SIG2", "upper"),
+                pair("sig4", "new"),
+                pair("Sig3", "own"),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_import_duplicates_inside_the_file() {
+        let combos = || {
+            vec![
+                combo("addr", "first", Uuid::nil()),
+                combo("addr", "last", Uuid::nil()),
+            ]
+        };
+        for (conflict, kept) in [
+            (ConflictResolution::Skip, "first"),
+            (ConflictResolution::Overwrite, "last"),
+        ] {
+            let (_tmp, _path, mut mgr) = library_with_sig();
+            let result = mgr.import(parsed(combos(), vec![]), conflict).unwrap();
+            assert_eq!((result.imported_count, result.skipped_count), (1, 1));
+            assert_eq!(pairs(&mgr), vec![pair("sig", "old"), pair("addr", kept)]);
+        }
+    }
+
+    #[test]
+    fn test_import_skips_and_reports_invalid_combos() {
+        let (_tmp, _path, mut mgr) = library_with_sig();
+        let mut short = combo("xx", "text", Uuid::nil());
+        short.keyword = "x".into();
+        let mut empty = combo("empty", "text", Uuid::nil());
+        empty.snippet = String::new();
+        let input = ParsedImport {
+            combos: vec![short, empty, combo("addr", "street", Uuid::nil())],
+            skipped_count: 1,
+            errors: vec!["Line 2: too few fields".into()],
+            ..Default::default()
+        };
+
+        let result = mgr.import(input, ConflictResolution::Skip).unwrap();
+
+        assert_eq!((result.imported_count, result.skipped_count), (1, 3));
+        assert_eq!(result.errors.len(), 3);
+        assert!(result.errors[1].contains("'x'"), "{:?}", result.errors);
+        assert!(result.errors[2].contains("'empty'"), "{:?}", result.errors);
+        assert_eq!(mgr.get_all_combos().len(), 2);
+    }
+
+    #[test]
+    fn test_import_maps_groups_by_name_and_creates_missing_ones() {
+        let (_tmp, _path, mut mgr) = library_with_sig();
+        let existing = mgr.create_group("Email".into(), "mine".into()).unwrap();
+        let file_email = Group::new("Email");
+        let file_default = Group::new("Default");
+        let file_new = Group::with_description("Work", "from file");
+        let file_empty = Group::new("Empty");
+        let combos = vec![
+            combo("aa", "1", file_email.id),
+            combo("bb", "2", file_default.id),
+            combo("cc", "3", file_new.id),
+            combo("dd", "4", file_new.id),
+            combo("ee", "5", Uuid::nil()),
+            combo("ff", "6", Uuid::new_v4()),
+        ];
+        let groups = vec![file_email, file_default, file_new, file_empty];
+
+        mgr.import(parsed(combos, groups), ConflictResolution::Skip)
+            .unwrap();
+
+        let groups = mgr.get_all_groups();
+        let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, vec!["Default", "Email", "Work", "Empty"]);
+        assert_eq!(groups[1].description, "mine");
+        assert_eq!(groups[2].description, "from file");
+        let group_of = |keyword: &str| {
+            mgr.get_all_combos()
+                .into_iter()
+                .find(|c| c.keyword == keyword)
+                .unwrap()
+                .group_id
+        };
+        assert_eq!(group_of("aa"), existing.id);
+        assert_eq!(group_of("bb"), groups[0].id);
+        assert_eq!(group_of("cc"), groups[2].id);
+        assert_eq!(group_of("dd"), groups[2].id);
+        assert_eq!(group_of("ee"), groups[0].id);
+        assert_eq!(group_of("ff"), groups[0].id);
+    }
+
+    #[test]
+    fn test_import_does_not_create_groups_for_skipped_combos() {
+        let (_tmp, _path, mut mgr) = library_with_sig();
+        let work = Group::new("Work");
+        let combos = vec![combo("sig", "new", work.id)];
+
+        mgr.import(parsed(combos, vec![work]), ConflictResolution::Skip)
+            .unwrap();
+
+        assert_eq!(mgr.get_all_groups().len(), 1);
+    }
+
+    #[test]
+    fn test_import_replaces_colliding_ids() {
+        let (_tmp, _path, mut mgr) = library_with_sig();
+        let existing = mgr.get_all_combos()[0].clone();
+        let mut same_id = combo("addr", "street", Uuid::nil());
+        same_id.id = existing.id;
+        let mut nil_id = combo("phone", "555", Uuid::nil());
+        nil_id.id = Uuid::nil();
+        let mut group = Group::new("Work");
+        group.id = mgr.get_all_groups()[0].id;
+        let mut in_work = combo("work", "text", Uuid::nil());
+        in_work.group_id = group.id;
+
+        mgr.import(
+            parsed(vec![same_id, nil_id, in_work], vec![group]),
+            ConflictResolution::Skip,
+        )
+        .unwrap();
+
+        let combos = mgr.get_all_combos();
+        let ids: std::collections::HashSet<Uuid> = combos.iter().map(|c| c.id).collect();
+        assert_eq!(ids.len(), 4);
+        assert!(!ids.contains(&Uuid::nil()));
+        let groups = mgr.get_all_groups();
+        assert_eq!(groups.len(), 2);
+        assert_ne!(groups[0].id, groups[1].id);
+        assert_eq!(combos[3].group_id, groups[1].id);
+    }
+
+    /// A manager whose file cannot be written: its parent "directory" is a file.
+    fn unsaveable_manager(tmp: &tempfile::TempDir) -> ComboManager {
+        let blocker = tmp.path().join("blocker");
+        std::fs::write(&blocker, "").unwrap();
+        let group = Group::new("Default");
+        let mut library = ComboLibrary::new("1.0");
+        library.add_combo(combo("sig", "old", group.id));
+        library.add_group(group);
+        ComboManager::with_library(library, ComboStorage::new(blocker.join("combos.json")))
+    }
+
+    #[test]
+    fn test_import_and_replace_change_nothing_when_saving_fails() {
+        let tmp = tempdir().unwrap();
+        let mut mgr = unsaveable_manager(&tmp);
+        let combos = vec![combo("addr", "street", Uuid::nil())];
+
+        let import = mgr.import(
+            parsed(combos.clone(), vec![Group::new("Work")]),
+            ConflictResolution::Overwrite,
+        );
+        assert!(matches!(import, Err(ComboManagerError::Storage(_))));
+        let replace = mgr.replace_library(vec![], combos);
+        assert!(matches!(replace, Err(ComboManagerError::Storage(_))));
+
+        assert_eq!(pairs(&mgr), vec![pair("sig", "old")]);
+        assert_eq!(mgr.get_all_groups().len(), 1);
+    }
+
+    #[test]
+    fn test_replace_library_swaps_everything_and_persists() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let default = Group::new("Default");
+        let work = Group::new("Work");
+        let combos = vec![combo("addr", "street", work.id)];
+
+        let switched_off = mgr
+            .replace_library(vec![default.clone(), work.clone()], combos.clone())
+            .unwrap();
+
+        assert_eq!(switched_off, 0);
+        assert_eq!(mgr.get_all_combos(), combos);
+        assert_eq!(mgr.get_all_groups(), vec![default, work]);
+        let reloaded = ComboManager::new(ComboStorage::new(path)).unwrap();
+        assert_eq!(reloaded.get_all_combos(), combos);
+    }
+
+    #[test]
+    fn test_replace_library_repairs_references_and_switches_off_invalid_combos() {
+        let (_tmp, _path, mut mgr) = library_with_sig();
+        let lost = combo("lost", "text", Uuid::new_v4());
+        let mut same_id = combo("other", "text", Uuid::nil());
+        same_id.id = lost.id;
+        let mut invalid = combo("invalid", "text", Uuid::nil());
+        invalid.keyword = "e".into();
+        invalid.matching_mode = MatchingMode::Loose;
+
+        let switched_off = mgr
+            .replace_library(vec![], vec![lost, same_id, invalid])
+            .unwrap();
+
+        assert_eq!(switched_off, 1);
+        let groups = mgr.get_all_groups();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "Default");
+        let combos = mgr.get_all_combos();
+        assert_eq!(combos.len(), 3);
+        assert!(combos.iter().all(|c| c.group_id == groups[0].id));
+        assert_ne!(combos[0].id, combos[1].id);
+        assert!(combos[0].enabled && combos[1].enabled && !combos[2].enabled);
     }
 }

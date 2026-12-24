@@ -48,6 +48,33 @@ fn lock_prefs<'a>(
     })
 }
 
+/// Applies preferences to the running expansion engine.
+pub(super) fn apply_to_engine(
+    engine_state: &EngineState,
+    preferences: &Preferences,
+) -> Result<(), CommandError> {
+    let engine = engine_state.engine.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire engine lock".to_string(),
+    })?;
+    engine
+        .apply_preferences(preferences)
+        .map_err(|e| CommandError {
+            code: "ENGINE_ERROR".to_string(),
+            message: format!("Failed to apply preferences to engine: {}", e),
+        })
+}
+
+/// Makes the autostart entry of the OS match the saved preference.
+pub(super) fn sync_autostart(app: &AppHandle, preferences: &Preferences) {
+    let autolaunch = app.autolaunch();
+    if preferences.start_at_login {
+        let _ = autolaunch.enable();
+    } else {
+        let _ = autolaunch.disable();
+    }
+}
+
 #[tauri::command]
 pub fn get_preferences(state: State<'_, PreferencesState>) -> Result<Preferences, CommandError> {
     let mgr = lock_prefs(&state)?;
@@ -64,25 +91,9 @@ pub fn update_preferences(
     let mut mgr = lock_prefs(&state)?;
     mgr.update(preferences.clone())
         .map_err(CommandError::from)?;
-    // Sync autostart with the saved preference
-    let autolaunch = app.autolaunch();
-    if preferences.start_at_login {
-        let _ = autolaunch.enable();
-    } else {
-        let _ = autolaunch.disable();
-    }
+    sync_autostart(&app, &preferences);
     // Apply preferences to the running expansion engine immediately
-    let engine = engine_state.engine.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire engine lock".to_string(),
-    })?;
-    engine
-        .apply_preferences(&preferences)
-        .map_err(|e| CommandError {
-            code: "ENGINE_ERROR".to_string(),
-            message: format!("Failed to apply preferences to engine: {}", e),
-        })?;
-    Ok(())
+    apply_to_engine(&engine_state, &preferences)
 }
 
 #[tauri::command]
@@ -94,17 +105,7 @@ pub fn reset_preferences(
     mgr.reset_to_defaults().map_err(CommandError::from)?;
     // Apply default preferences to the running engine
     let defaults = mgr.get().clone();
-    let engine = engine_state.engine.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire engine lock".to_string(),
-    })?;
-    engine
-        .apply_preferences(&defaults)
-        .map_err(|e| CommandError {
-            code: "ENGINE_ERROR".to_string(),
-            message: format!("Failed to apply preferences to engine: {}", e),
-        })?;
-    Ok(())
+    apply_to_engine(&engine_state, &defaults)
 }
 
 #[tauri::command]

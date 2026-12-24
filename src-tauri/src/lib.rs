@@ -46,7 +46,7 @@ pub fn run() {
     let preferences_manager =
         PreferencesManager::new(preferences_path).expect("Failed to initialize PreferencesManager");
     let backups_dir = get_backups_dir().expect("Failed to resolve backups directory");
-    let backup_manager = BackupManager::new(backups_dir, 10);
+    let backup_manager = BackupManager::new(backups_dir);
     let update_manager = UpdateManager::new(env!("CARGO_PKG_VERSION").to_string());
 
     // Check accessibility permissions on macOS (required for keyboard monitoring)
@@ -105,6 +105,8 @@ pub fn run() {
             } else {
                 let _ = autolaunch.disable();
             }
+
+            commands::data_commands::auto_backup(app.handle());
 
             Ok(())
         })

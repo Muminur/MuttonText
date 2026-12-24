@@ -1,19 +1,20 @@
 //! Tauri IPC commands for combo CRUD operations.
 
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::models::combo::Combo;
 use crate::models::matching::MatchingMode;
 
+use super::data_commands::auto_backup;
 use super::engine_commands::EngineState;
 use super::error::CommandError;
 use super::AppState;
 
 /// Helper to reload combos into the expansion engine after changes.
-fn reload_engine_combos(
-    combo_state: &State<AppState>,
-    engine_state: &State<EngineState>,
+pub(super) fn reload_engine_combos(
+    combo_state: &AppState,
+    engine_state: &EngineState,
 ) -> Result<(), CommandError> {
     let manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
         code: "LOCK_ERROR".to_string(),
@@ -75,6 +76,7 @@ pub fn get_combo(state: State<AppState>, id: String) -> Result<Option<Combo>, Co
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // arguments are the frontend IPC contract
 pub fn create_combo(
+    app: AppHandle,
     combo_state: State<AppState>,
     engine_state: State<EngineState>,
     name: String,
@@ -97,6 +99,7 @@ pub fn create_combo(
 
     // Reload combos into expansion engine
     reload_engine_combos(&combo_state, &engine_state)?;
+    auto_backup(&app);
 
     Ok(combo)
 }
@@ -105,6 +108,7 @@ pub fn create_combo(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // arguments are the frontend IPC contract
 pub fn update_combo(
+    app: AppHandle,
     combo_state: State<AppState>,
     engine_state: State<EngineState>,
     id: String,
@@ -139,6 +143,7 @@ pub fn update_combo(
 
     // Reload combos into expansion engine
     reload_engine_combos(&combo_state, &engine_state)?;
+    auto_backup(&app);
 
     Ok(combo)
 }
@@ -146,6 +151,7 @@ pub fn update_combo(
 /// Deletes a combo by ID.
 #[tauri::command]
 pub fn delete_combo(
+    app: AppHandle,
     combo_state: State<AppState>,
     engine_state: State<EngineState>,
     id: String,
@@ -160,24 +166,34 @@ pub fn delete_combo(
 
     // Reload combos into expansion engine
     reload_engine_combos(&combo_state, &engine_state)?;
+    auto_backup(&app);
 
     Ok(())
 }
 
 /// Duplicates a combo, returning the new copy.
 #[tauri::command]
-pub fn duplicate_combo(state: State<AppState>, id: String) -> Result<Combo, CommandError> {
+pub fn duplicate_combo(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+) -> Result<Combo, CommandError> {
     let uuid = parse_uuid("id", &id)?;
     let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
         code: "LOCK_ERROR".to_string(),
         message: "Failed to acquire combo manager lock".to_string(),
     })?;
-    manager.duplicate_combo(uuid).map_err(CommandError::from)
+    let combo = manager.duplicate_combo(uuid).map_err(CommandError::from)?;
+    drop(manager);
+    auto_backup(&app);
+
+    Ok(combo)
 }
 
 /// Moves a combo to a different group.
 #[tauri::command]
 pub fn move_combo_to_group(
+    app: AppHandle,
     state: State<AppState>,
     combo_id: String,
     group_id: String,
@@ -190,12 +206,17 @@ pub fn move_combo_to_group(
     })?;
     manager
         .move_combo_to_group(cid, gid)
-        .map_err(CommandError::from)
+        .map_err(CommandError::from)?;
+    drop(manager);
+    auto_backup(&app);
+
+    Ok(())
 }
 
 /// Toggles a combo's enabled state and returns the new state.
 #[tauri::command]
 pub fn toggle_combo(
+    app: AppHandle,
     combo_state: State<AppState>,
     engine_state: State<EngineState>,
     id: String,
@@ -210,6 +231,7 @@ pub fn toggle_combo(
 
     // Reload combos into expansion engine
     reload_engine_combos(&combo_state, &engine_state)?;
+    auto_backup(&app);
 
     Ok(enabled)
 }

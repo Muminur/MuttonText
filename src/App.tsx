@@ -7,6 +7,7 @@ import { PreferencesDialog } from "./components/preferences/PreferencesDialog";
 import { ImportDialog, ExportDialog, BackupManager } from "./components/data";
 import { usePreferencesStore } from "./stores/preferencesStore";
 import { useComboStore } from "./stores/comboStore";
+import { useGroupStore } from "./stores/groupStore";
 import { useTheme } from "./hooks/useTheme";
 import { EVENTS } from "./lib/events";
 
@@ -16,7 +17,8 @@ function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const { preferences, loadPreferences } = usePreferencesStore();
-  const { combos, toggleCombo: toggleSingleCombo } = useComboStore();
+  const { combos, toggleCombo: toggleSingleCombo, loadCombos, clearSelection } = useComboStore();
+  const { loadGroups, selectGroup } = useGroupStore();
   useTheme(preferences?.theme);
 
   useEffect(() => {
@@ -57,6 +59,19 @@ function App() {
     }
   }, [combos, toggleSingleCombo]);
 
+  const reloadLibrary = useCallback(() => {
+    loadGroups();
+    loadCombos();
+  }, [loadGroups, loadCombos]);
+
+  const handleRestored = useCallback(() => {
+    // The selected combos and group may no longer exist
+    clearSelection();
+    selectGroup(null);
+    reloadLibrary();
+    loadPreferences();
+  }, [clearSelection, selectGroup, reloadLibrary, loadPreferences]);
+
   const handleCheckForUpdates = useCallback(() => {
     setPreferencesOpen(true);
   }, []);
@@ -83,14 +98,16 @@ function App() {
       <ImportDialog
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
-        onImportComplete={() => {
-          // Could trigger a combo refresh here
-        }}
+        onImportComplete={reloadLibrary}
       />
 
       <ExportDialog isOpen={exportOpen} onClose={() => setExportOpen(false)} />
 
-      <BackupManager isOpen={backupsOpen} onClose={() => setBackupsOpen(false)} />
+      <BackupManager
+        isOpen={backupsOpen}
+        onClose={() => setBackupsOpen(false)}
+        onRestored={handleRestored}
+      />
     </MainLayout>
   );
 }

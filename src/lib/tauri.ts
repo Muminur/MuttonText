@@ -13,6 +13,7 @@ import type {
   ImportResult,
   ImportPreview,
   BackupInfo,
+  RestoreResult,
   VersionInfo,
 } from "./types";
 
@@ -230,7 +231,7 @@ export async function createBackup(): Promise<BackupInfo> {
   return invoke("create_backup");
 }
 
-export async function restoreBackup(backupId: string): Promise<void> {
+export async function restoreBackup(backupId: string): Promise<RestoreResult> {
   return invoke("restore_backup", { backupId });
 }
 

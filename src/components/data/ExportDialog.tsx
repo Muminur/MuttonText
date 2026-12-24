@@ -2,6 +2,7 @@ import React, { useState, useCallback } from "react";
 import { XIcon, DownloadIcon, CheckCircleIcon } from "lucide-react";
 import type { ExportFormat } from "@/lib/types";
 import { exportCombos } from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
 
 interface ExportDialogProps {
   isOpen: boolean;
@@ -46,7 +47,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({ isOpen, onClose }) =
       URL.revokeObjectURL(url);
       setSuccess(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(getErrorMessage(err));
     } finally {
       setExporting(false);
     }
