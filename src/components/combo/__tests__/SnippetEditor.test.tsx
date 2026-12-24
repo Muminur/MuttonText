@@ -22,14 +22,12 @@ describe("SnippetEditor", () => {
   });
 
   it("renders mixed text with visible non-variable and highlighted variable parts", () => {
-    render(
-      <SnippetEditor value="Dear #{name}, welcome!" onChange={vi.fn()} />
-    );
+    render(<SnippetEditor value="Dear #{name}, welcome!" onChange={vi.fn()} />);
     const overlay = screen.getByTestId("syntax-overlay");
     // Non-variable text should be visible (not transparent)
     const allSpans = overlay.querySelectorAll("span");
     const transparentSpans = Array.from(allSpans).filter((s) =>
-      s.className.includes("text-transparent")
+      s.className.includes("text-transparent"),
     );
     expect(transparentSpans.length).toBe(0);
   });

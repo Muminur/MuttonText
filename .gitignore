@@ -15,10 +15,6 @@ src-tauri/target/
 .DS_Store
 Thumbs.db
 
-# Environment
-.env
-.env.local
-
 # Coverage
 coverage/
 
@@ -34,30 +30,33 @@ coverage/
 !integrations/**/*.md
 !src-tauri/icons/*.png
 
-# Test files - kept locally only
-src-tauri/tests/
-src/__tests__/
-src/components/*/__tests__/
-vitest.config.ts
-src-tauri/benches/
-
-# CI workflows - managed separately
-
-# Serena config
-.serena/
-
 # Playwright
 test-results/
 playwright-report/
-
-# OMC state
-.omc/
-
-# Claude local state
-.claude/
 
 # Git worktrees
 .worktrees/
 
 # Windows reserved names
 nul
+
+# Never commit: local tool state, planning notes and secrets.
+# Keep this section last so it wins over the allow-list above.
+CLAUDE.md
+.claude/
+.omc/
+.serena/
+planning.md
+PLANNING.md
+tasks.md
+TASKS.md
+PLAN.md
+PRD.md
+prd.docx
+*.docx
+docs/plan/
+docs/plans/
+.env*
+!.env.example
+*.pem
+*.key

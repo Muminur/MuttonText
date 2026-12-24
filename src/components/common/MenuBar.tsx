@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   FileIcon,
@@ -26,11 +27,39 @@ interface MenuBarProps {
  * Menu bar component with File, Edit, Combos, Groups, and Help menus.
  * Uses Radix UI DropdownMenu for accessible menu implementation.
  */
-export const MenuBar: React.FC<MenuBarProps> = ({ onOpenPreferences, onOpenImport, onOpenExport, onOpenBackups, onNewCombo, onNewGroup, onEnableAll, onDisableAll, onCheckForUpdates }) => {
+export const MenuBar: React.FC<MenuBarProps> = ({
+  onOpenPreferences,
+  onOpenImport,
+  onOpenExport,
+  onOpenBackups,
+  onNewCombo,
+  onNewGroup,
+  onEnableAll,
+  onDisableAll,
+  onCheckForUpdates,
+}) => {
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState("");
+
+  useEffect(() => {
+    let mounted = true;
+    // Rejects when the frontend runs outside Tauri (plain browser, tests).
+    getVersion()
+      .catch(() => "unknown")
+      .then((version) => {
+        if (mounted) setAppVersion(version);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   return (
-    <div className="flex h-8 items-center gap-1 border-b border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-2" role="menubar" aria-label="Main menu">
+    <div
+      className="flex h-8 items-center gap-1 border-b border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-2"
+      role="menubar"
+      aria-label="Main menu"
+    >
       {/* File Menu */}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
@@ -262,8 +291,12 @@ export const MenuBar: React.FC<MenuBarProps> = ({ onOpenPreferences, onOpenImpor
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">MuttonText</h2>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">A fast, cross-platform text expansion tool</p>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">Version: 0.1.0</p>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">
+              A fast, cross-platform text expansion tool
+            </p>
+            <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
+              Version: {appVersion || "loading…"}
+            </p>
             <button
               className="rounded bg-blue-500 px-4 py-2 text-sm text-white hover:bg-blue-600"
               onClick={() => setAboutOpen(false)}

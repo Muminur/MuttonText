@@ -3,33 +3,44 @@ name: Build, Test, and Release
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+
+permissions:
+  contents: read
+
+# Releases run one at a time and are never cancelled half-way through publishing.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # ─── Lint, typecheck and tests. Nothing is built for release unless these pass. ─
+  checks:
+    name: Release gates
+    uses: ./.github/workflows/checks.yml
+
   # ─── Calculate version (no git push back to main) ───────────────────────────
   version:
     name: Calculate Version
     runs-on: ubuntu-22.04
-    if: github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
+    needs: checks
     outputs:
       new_version: ${{ steps.version.outputs.new_version }}
       new_tag: ${{ steps.version.outputs.new_tag }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
+      # dry_run only reads tags and commits, so the read-only token is enough.
       - name: Calculate semantic version
         id: version
-        uses: mathieudutour/github-tag-action@v6.2
+        uses: mathieudutour/github-tag-action@a22cf08638b34d5badda920f9daf6e72c477b07b # v6.2
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           dry_run: true
@@ -40,23 +51,23 @@ jobs:
   build-linux:
     name: Build Linux Packages
     runs-on: ubuntu-22.04
-    needs: version
-    if: github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
+    needs: [checks, version]
+    timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          ref: main
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: "20"
+          cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       - name: Install system dependencies
         run: |
@@ -74,7 +85,7 @@ jobs:
             libxcb-xfixes0-dev \
             libasound2-dev
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
 
@@ -82,51 +93,60 @@ jobs:
 
       - name: Set version in files
         if: needs.version.outputs.new_version != ''
+        env:
+          NEW_VERSION: ${{ needs.version.outputs.new_version }}
         run: |
-          V="${{ needs.version.outputs.new_version }}"
-          jq ".version = \"$V\"" package.json > package.json.tmp && mv package.json.tmp package.json
-          sed -i "s/^version = .*/version = \"$V\"/" src-tauri/Cargo.toml
-          jq ".version = \"$V\"" src-tauri/tauri.conf.json > src-tauri/tauri.conf.json.tmp && mv src-tauri/tauri.conf.json.tmp src-tauri/tauri.conf.json
+          jq --arg v "$NEW_VERSION" '.version = $v' package.json > package.json.tmp
+          mv package.json.tmp package.json
+          jq --arg v "$NEW_VERSION" '.version = $v' src-tauri/tauri.conf.json > src-tauri/tauri.conf.json.tmp
+          mv src-tauri/tauri.conf.json.tmp src-tauri/tauri.conf.json
+          sed -i "/^\[package\]/,/^\[/ s/^version = .*/version = \"$NEW_VERSION\"/" src-tauri/Cargo.toml
+          grep -qx "version = \"$NEW_VERSION\"" src-tauri/Cargo.toml
 
       - name: Build Linux bundles
         run: npm run tauri build -- --bundles deb,rpm,appimage
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-deb
           path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-rpm
           path: src-tauri/target/release/bundle/rpm/*.rpm
+          if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-appimage
           path: src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
 
-  # ─── macOS build (.dmg) ────────────────────────────────────────────────────
+  # ─── macOS build (.dmg, Apple Silicon only) ────────────────────────────────
   build-macos:
     name: Build macOS Package
     runs-on: macos-latest
-    needs: version
-    if: github.ref == 'refs/heads/main'
+    needs: [checks, version]
+    timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          ref: main
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: "20"
+          cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
 
@@ -134,30 +154,39 @@ jobs:
 
       - name: Set version in files
         if: needs.version.outputs.new_version != ''
+        env:
+          NEW_VERSION: ${{ needs.version.outputs.new_version }}
         run: |
-          V="${{ needs.version.outputs.new_version }}"
-          jq ".version = \"$V\"" package.json > package.json.tmp && mv package.json.tmp package.json
-          sed -i '' "s/^version = .*/version = \"$V\"/" src-tauri/Cargo.toml
-          jq ".version = \"$V\"" src-tauri/tauri.conf.json > src-tauri/tauri.conf.json.tmp && mv src-tauri/tauri.conf.json.tmp src-tauri/tauri.conf.json
+          jq --arg v "$NEW_VERSION" '.version = $v' package.json > package.json.tmp
+          mv package.json.tmp package.json
+          jq --arg v "$NEW_VERSION" '.version = $v' src-tauri/tauri.conf.json > src-tauri/tauri.conf.json.tmp
+          mv src-tauri/tauri.conf.json.tmp src-tauri/tauri.conf.json
+          sed -i '' "/^\[package\]/,/^\[/ s/^version = .*/version = \"$NEW_VERSION\"/" src-tauri/Cargo.toml
+          grep -qx "version = \"$NEW_VERSION\"" src-tauri/Cargo.toml
 
       - name: Build macOS DMG
         run: npm run tauri build -- --bundles dmg
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-dmg
           path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
 
   # ─── Test Linux .deb installation ──────────────────────────────────────────
   test-deb-installation:
     name: Test .deb Installation
     runs-on: ubuntu-22.04
     needs: build-linux
+    timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-deb
           path: ./packages
@@ -171,13 +200,17 @@ jobs:
         run: pip3 install -r tests/webdriver/requirements.txt
 
       - name: Install .deb package
-        run: sudo dpkg -i packages/*.deb || true && sudo apt-get install -f -y
+        run: sudo apt-get install -y ./packages/*.deb
 
       - name: Verify installation
-        run: command -v muttontext && muttontext --version || echo "Version flag not available"
+        run: |
+          command -v muttontext
+          # Tauri derives the package name from productName ("mutton-text", not the binary name).
+          package=$(dpkg-deb -f packages/*.deb Package)
+          dpkg -s "$package"
 
       - name: Start Xvfb
-        run: Xvfb :99 -screen 0 1280x720x24 & echo "DISPLAY=:99" >> $GITHUB_ENV && sleep 2
+        run: Xvfb :99 -screen 0 1280x720x24 & echo "DISPLAY=:99" >> "$GITHUB_ENV" && sleep 2
 
       - name: Run GUI tests
         run: cd tests/webdriver && pytest test_installation.py -v
@@ -189,14 +222,18 @@ jobs:
     runs-on: ubuntu-22.04
     needs: build-linux
     container: fedora:latest
+    timeout-minutes: 20
 
     steps:
       - name: Install git
         run: dnf install -y git
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-rpm
           path: ./packages
@@ -211,7 +248,7 @@ jobs:
         run: dnf install -y packages/*.rpm
 
       - name: Verify installation
-        run: command -v muttontext && muttontext --version || echo "Version flag not available"
+        run: command -v muttontext
 
       - name: Start Xvfb and run tests
         run: |
@@ -224,39 +261,38 @@ jobs:
   create-release:
     name: Create GitHub Release
     runs-on: ubuntu-22.04
-    needs: [version, build-linux, build-macos, test-deb-installation, test-rpm-installation]
+    needs:
+      [checks, version, build-linux, build-macos, test-deb-installation, test-rpm-installation]
     if: github.ref == 'refs/heads/main' && needs.version.outputs.new_version != ''
     permissions:
       contents: write
 
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-deb
           path: ./packages
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-rpm
           path: ./packages
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-appimage
           path: ./packages
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: macos-dmg
           path: ./packages
 
       - name: Generate latest.json for update checker
+        env:
+          VERSION: ${{ needs.version.outputs.new_version }}
         run: |
-          VERSION="${{ needs.version.outputs.new_version }}"
+          set -euo pipefail
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           DEB=$(ls packages/*.deb | head -1 | xargs basename)
           RPM=$(ls packages/*.rpm | head -1 | xargs basename)
@@ -264,6 +300,7 @@ jobs:
           DMG=$(ls packages/*.dmg | head -1 | xargs basename)
           BASE="https://github.com/Muminur/MuttonText/releases/download/v${VERSION}"
 
+          # The DMG is built on Apple Silicon only, so there is no darwin-x86_64 entry.
           cat > packages/latest.json <<EOF
           {
             "version": "${VERSION}",
@@ -273,7 +310,6 @@ jobs:
               "linux-x86_64-deb": { "url": "${BASE}/${DEB}" },
               "linux-x86_64-rpm": { "url": "${BASE}/${RPM}" },
               "linux-x86_64-appimage": { "url": "${BASE}/${APPIMAGE}" },
-              "darwin-x86_64": { "url": "${BASE}/${DMG}" },
               "darwin-aarch64": { "url": "${BASE}/${DMG}" }
             }
           }
@@ -281,9 +317,10 @@ jobs:
           echo "Generated latest.json for v${VERSION}"
 
       - name: Create Release
-        uses: ncipollo/release-action@v1
+        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
         with:
           tag: ${{ needs.version.outputs.new_tag }}
+          commit: ${{ github.sha }}
           name: MuttonText ${{ needs.version.outputs.new_version }}
           artifacts: "packages/*"
           generateReleaseNotes: true

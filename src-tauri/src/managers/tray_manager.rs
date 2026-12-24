@@ -3,21 +3,16 @@
 use serde::{Deserialize, Serialize};
 
 /// The current state of the system tray icon.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum TrayState {
     /// MuttonText is actively listening for keywords.
+    #[default]
     Active,
     /// Expansion is temporarily paused by the user.
     Paused,
     /// The current foreground application is in the exclusion list.
     ExcludedApp,
-}
-
-impl Default for TrayState {
-    fn default() -> Self {
-        Self::Active
-    }
 }
 
 /// A menu item to be rendered in the system tray context menu.

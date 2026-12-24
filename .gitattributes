@@ -1,0 +1,18 @@
+# Store and check out every text file with LF on every OS, whatever core.autocrlf says.
+# prettier (endOfLine "lf") and the shell scripts depend on it.
+* text=auto eol=lf
+
+# Never convert these, even if git guesses wrong.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.wav binary
+*.mp3 binary

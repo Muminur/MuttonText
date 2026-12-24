@@ -6,8 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::managers::combo_manager::ComboManagerError;
 use crate::managers::backup_manager::BackupError;
+use crate::managers::combo_manager::ComboManagerError;
 
 /// A serializable error type returned by Tauri commands to the frontend.
 #[derive(Debug, Serialize)]
@@ -152,9 +152,7 @@ impl CommandError {
     pub fn invalid_matching_mode(value: &str) -> Self {
         CommandError {
             code: "INVALID_MATCHING_MODE".to_string(),
-            message: format!(
-                "Invalid matching mode: '{value}'. Expected 'strict' or 'loose'."
-            ),
+            message: format!("Invalid matching mode: '{value}'. Expected 'strict' or 'loose'."),
         }
     }
 }

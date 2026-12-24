@@ -38,11 +38,15 @@ export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange 
 
       <div className="space-y-4">
         <div className="space-y-2">
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Paste method</label>
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+            Paste method
+          </label>
           <select
             value={preferences.pasteMethod}
             onChange={(e) =>
-              update({ pasteMethod: e.target.value as "clipboard" | "simulateKeystrokes" | "xdotoolType" })
+              update({
+                pasteMethod: e.target.value as "clipboard" | "simulateKeystrokes" | "xdotoolType",
+              })
             }
             className="block w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
           >
@@ -52,12 +56,15 @@ export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange 
           </select>
           <p className="text-xs text-gray-500 dark:text-gray-400">
             How expanded text is inserted. Simulate keystrokes types each character individually.
-            Clipboard copies the snippet and pastes via Cmd+V. AppleScript uses System Events as an alternative paste mechanism.
+            Clipboard copies the snippet and pastes via Cmd+V. AppleScript uses System Events as an
+            alternative paste mechanism.
           </p>
         </div>
 
         <div className="space-y-2">
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Excluded applications</label>
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+            Excluded applications
+          </label>
           <p className="text-xs text-gray-500 dark:text-gray-400">
             Combos will not expand in these applications.
           </p>

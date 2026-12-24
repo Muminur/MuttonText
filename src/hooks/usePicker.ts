@@ -7,14 +7,8 @@ import * as api from "@/lib/tauri";
  * Provides debounced search and keyboard navigation
  */
 export function usePicker() {
-  const {
-    setQuery,
-    setResults,
-    setLoading,
-    setError,
-    setSelectedIndex,
-    ...store
-  } = usePickerStore();
+  const { setQuery, setResults, setLoading, setError, setSelectedIndex, ...store } =
+    usePickerStore();
   const debounceTimerRef = useRef<number | null>(null);
 
   // Debounced search function (150ms)
@@ -42,8 +36,7 @@ export function usePicker() {
           const results = await api.searchCombos(query);
           setResults(results);
         } catch (error) {
-          const errorMessage =
-            error instanceof Error ? error.message : "Failed to search combos";
+          const errorMessage = error instanceof Error ? error.message : "Failed to search combos";
           setError(errorMessage);
           setResults([]);
         } finally {
@@ -51,7 +44,7 @@ export function usePicker() {
         }
       }, 150);
     },
-    [setQuery, setResults, setLoading, setError]
+    [setQuery, setResults, setLoading, setError],
   );
 
   // Clear search

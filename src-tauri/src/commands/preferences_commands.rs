@@ -42,13 +42,10 @@ impl From<PreferencesError> for CommandError {
 fn lock_prefs<'a>(
     state: &'a State<'_, PreferencesState>,
 ) -> Result<std::sync::MutexGuard<'a, PreferencesManager>, CommandError> {
-    state
-        .preferences_manager
-        .lock()
-        .map_err(|e| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: format!("Failed to acquire preferences lock: {e}"),
-        })
+    state.preferences_manager.lock().map_err(|e| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: format!("Failed to acquire preferences lock: {e}"),
+    })
 }
 
 #[tauri::command]
@@ -65,7 +62,8 @@ pub fn update_preferences(
     engine_state: State<'_, EngineState>,
 ) -> Result<(), CommandError> {
     let mut mgr = lock_prefs(&state)?;
-    mgr.update(preferences.clone()).map_err(CommandError::from)?;
+    mgr.update(preferences.clone())
+        .map_err(CommandError::from)?;
     // Sync autostart with the saved preference
     let autolaunch = app.autolaunch();
     if preferences.start_at_login {
@@ -78,10 +76,12 @@ pub fn update_preferences(
         code: "LOCK_ERROR".to_string(),
         message: "Failed to acquire engine lock".to_string(),
     })?;
-    engine.apply_preferences(&preferences).map_err(|e| CommandError {
-        code: "ENGINE_ERROR".to_string(),
-        message: format!("Failed to apply preferences to engine: {}", e),
-    })?;
+    engine
+        .apply_preferences(&preferences)
+        .map_err(|e| CommandError {
+            code: "ENGINE_ERROR".to_string(),
+            message: format!("Failed to apply preferences to engine: {}", e),
+        })?;
     Ok(())
 }
 
@@ -98,17 +98,17 @@ pub fn reset_preferences(
         code: "LOCK_ERROR".to_string(),
         message: "Failed to acquire engine lock".to_string(),
     })?;
-    engine.apply_preferences(&defaults).map_err(|e| CommandError {
-        code: "ENGINE_ERROR".to_string(),
-        message: format!("Failed to apply preferences to engine: {}", e),
-    })?;
+    engine
+        .apply_preferences(&defaults)
+        .map_err(|e| CommandError {
+            code: "ENGINE_ERROR".to_string(),
+            message: format!("Failed to apply preferences to engine: {}", e),
+        })?;
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_excluded_apps(
-    state: State<'_, PreferencesState>,
-) -> Result<Vec<String>, CommandError> {
+pub fn get_excluded_apps(state: State<'_, PreferencesState>) -> Result<Vec<String>, CommandError> {
     let mgr = lock_prefs(&state)?;
     Ok(mgr.get_excluded_apps().to_vec())
 }

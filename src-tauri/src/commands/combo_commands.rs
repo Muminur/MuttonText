@@ -6,9 +6,9 @@ use uuid::Uuid;
 use crate::models::combo::Combo;
 use crate::models::matching::MatchingMode;
 
+use super::engine_commands::EngineState;
 use super::error::CommandError;
 use super::AppState;
-use super::engine_commands::EngineState;
 
 /// Helper to reload combos into the expansion engine after changes.
 fn reload_engine_combos(
@@ -53,13 +53,10 @@ fn parse_matching_mode(value: &str) -> Result<MatchingMode, CommandError> {
 /// Returns all combos.
 #[tauri::command]
 pub fn get_all_combos(state: State<AppState>) -> Result<Vec<Combo>, CommandError> {
-    let manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     Ok(manager.get_all_combos())
 }
 
@@ -67,18 +64,16 @@ pub fn get_all_combos(state: State<AppState>) -> Result<Vec<Combo>, CommandError
 #[tauri::command]
 pub fn get_combo(state: State<AppState>, id: String) -> Result<Option<Combo>, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     Ok(manager.get_combo(uuid))
 }
 
 /// Creates a new combo.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // arguments are the frontend IPC contract
 pub fn create_combo(
     combo_state: State<AppState>,
     engine_state: State<EngineState>,
@@ -91,13 +86,10 @@ pub fn create_combo(
 ) -> Result<Combo, CommandError> {
     let gid = parse_uuid("group_id", &group_id)?;
     let mode = parse_matching_mode(&matching_mode)?;
-    let mut manager = combo_state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mut manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     let combo = manager
         .create_combo(name, keyword, snippet, gid, mode, case_sensitive)
         .map_err(CommandError::from)?;
@@ -111,6 +103,7 @@ pub fn create_combo(
 
 /// Updates an existing combo. Only provided fields are changed.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // arguments are the frontend IPC contract
 pub fn update_combo(
     combo_state: State<AppState>,
     engine_state: State<EngineState>,
@@ -125,18 +118,22 @@ pub fn update_combo(
 ) -> Result<Combo, CommandError> {
     let uuid = parse_uuid("id", &id)?;
     let gid = group_id.map(|g| parse_uuid("group_id", &g)).transpose()?;
-    let mode = matching_mode
-        .map(|m| parse_matching_mode(&m))
-        .transpose()?;
-    let mut manager = combo_state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mode = matching_mode.map(|m| parse_matching_mode(&m)).transpose()?;
+    let mut manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     let combo = manager
-        .update_combo(uuid, name, keyword, snippet, gid, mode, case_sensitive, enabled)
+        .update_combo(
+            uuid,
+            name,
+            keyword,
+            snippet,
+            gid,
+            mode,
+            case_sensitive,
+            enabled,
+        )
         .map_err(CommandError::from)?;
     drop(manager);
 
@@ -154,13 +151,10 @@ pub fn delete_combo(
     id: String,
 ) -> Result<(), CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let mut manager = combo_state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mut manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     manager.delete_combo(uuid).map_err(CommandError::from)?;
     drop(manager);
 
@@ -174,13 +168,10 @@ pub fn delete_combo(
 #[tauri::command]
 pub fn duplicate_combo(state: State<AppState>, id: String) -> Result<Combo, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let mut manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     manager.duplicate_combo(uuid).map_err(CommandError::from)
 }
 
@@ -193,13 +184,10 @@ pub fn move_combo_to_group(
 ) -> Result<(), CommandError> {
     let cid = parse_uuid("combo_id", &combo_id)?;
     let gid = parse_uuid("group_id", &group_id)?;
-    let mut manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     manager
         .move_combo_to_group(cid, gid)
         .map_err(CommandError::from)
@@ -213,13 +201,10 @@ pub fn toggle_combo(
     id: String,
 ) -> Result<bool, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let mut manager = combo_state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mut manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     let enabled = manager.toggle_combo(uuid).map_err(CommandError::from)?;
     drop(manager);
 

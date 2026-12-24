@@ -20,13 +20,7 @@ interface ComboItemProps {
 }
 
 export function ComboItem({ combo, onEdit }: ComboItemProps) {
-  const {
-    selectedIds,
-    selectCombo,
-    duplicateCombo,
-    deleteCombo,
-    toggleCombo,
-  } = useComboStore();
+  const { selectedIds, selectCombo, duplicateCombo, deleteCombo, toggleCombo } = useComboStore();
   const { groups } = useGroupStore();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
@@ -113,9 +107,7 @@ export function ComboItem({ combo, onEdit }: ComboItemProps) {
           </div>
           <div className="py-1">
             <div className="font-medium">{combo.name}</div>
-            {combo.description && (
-              <div className="text-sm text-gray-500">{combo.description}</div>
-            )}
+            {combo.description && <div className="text-sm text-gray-500">{combo.description}</div>}
           </div>
           <div className="py-1">
             <code className="px-2 py-1 bg-gray-100 dark:bg-gray-700 rounded text-sm font-mono">
@@ -145,12 +137,7 @@ export function ComboItem({ combo, onEdit }: ComboItemProps) {
             </Tooltip.Provider>
           </div>
           <div className="text-center py-1">
-            <input
-              type="checkbox"
-              checked={combo.enabled}
-              readOnly
-              className="w-4 h-4"
-            />
+            <input type="checkbox" checked={combo.enabled} readOnly className="w-4 h-4" />
           </div>
         </div>
       </ContextMenuTrigger>
@@ -212,7 +199,8 @@ export function ComboItem({ combo, onEdit }: ComboItemProps) {
               Delete Combo
             </Dialog.Title>
             <Dialog.Description className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-              Are you sure you want to delete &quot;{combo.name}&quot;? This action cannot be undone.
+              Are you sure you want to delete &quot;{combo.name}&quot;? This action cannot be
+              undone.
             </Dialog.Description>
             <div className="flex justify-end gap-3 mt-4">
               <button

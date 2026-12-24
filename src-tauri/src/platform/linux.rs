@@ -20,8 +20,7 @@ use std::sync::Arc;
 use std::thread;
 
 use crate::platform::keyboard_hook::{
-    FocusDetector, KeyEvent, KeyEventType, KeyboardHook, Modifiers, PlatformError,
-    WindowInfo,
+    FocusDetector, KeyEvent, KeyEventType, KeyboardHook, Modifiers, PlatformError, WindowInfo,
 };
 use crate::platform::rdev_common::{is_modifier, rdev_key_to_key};
 
@@ -294,10 +293,9 @@ impl FocusDetector for LinuxFocusDetector {
     fn get_active_window_info(&self) -> Result<WindowInfo, PlatformError> {
         // Try to get window information via X11 tools
         if let Some(window_id) = Self::get_active_window_id() {
-            let title = Self::get_window_title(&window_id)
-                .unwrap_or_else(|| "Unknown".to_string());
-            let app_name = Self::get_window_class(&window_id)
-                .unwrap_or_else(|| "Unknown".to_string());
+            let title = Self::get_window_title(&window_id).unwrap_or_else(|| "Unknown".to_string());
+            let app_name =
+                Self::get_window_class(&window_id).unwrap_or_else(|| "Unknown".to_string());
             let process_id = Self::get_window_pid(&window_id);
 
             return Ok(WindowInfo {
@@ -597,6 +595,7 @@ mod tests {
         // Save original values
         let orig_session_type = env::var("XDG_SESSION_TYPE").ok();
         let orig_wayland_display = env::var("WAYLAND_DISPLAY").ok();
+        let orig_display = env::var("DISPLAY").ok();
 
         // Set X11 session
         env::remove_var("XDG_SESSION_TYPE");
@@ -616,6 +615,11 @@ mod tests {
             env::set_var("WAYLAND_DISPLAY", val);
         } else {
             env::remove_var("WAYLAND_DISPLAY");
+        }
+        if let Some(val) = orig_display {
+            env::set_var("DISPLAY", val);
+        } else {
+            env::remove_var("DISPLAY");
         }
     }
 

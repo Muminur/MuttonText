@@ -25,19 +25,14 @@ impl Default for PasteMethod {
 }
 
 /// Application color theme.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum Theme {
     /// Follow operating system preference.
+    #[default]
     System,
     Light,
     Dark,
-}
-
-impl Default for Theme {
-    fn default() -> Self {
-        Self::System
-    }
 }
 
 /// User-facing application preferences persisted as JSON.
@@ -251,8 +246,10 @@ mod tests {
 
     #[test]
     fn test_preferences_with_excluded_apps() {
-        let mut prefs = Preferences::default();
-        prefs.excluded_apps = vec!["1password".to_string(), "keepass".to_string()];
+        let prefs = Preferences {
+            excluded_apps: vec!["1password".to_string(), "keepass".to_string()],
+            ..Default::default()
+        };
         let json = serde_json::to_string(&prefs).expect("serialize");
         let deserialized: Preferences = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(deserialized.excluded_apps.len(), 2);

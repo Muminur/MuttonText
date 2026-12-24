@@ -53,10 +53,7 @@ export async function createCombo(input: CreateComboInput): Promise<Combo> {
 /**
  * Update an existing combo
  */
-export async function updateCombo(
-  id: string,
-  input: UpdateComboInput
-): Promise<Combo> {
+export async function updateCombo(id: string, input: UpdateComboInput): Promise<Combo> {
   return invoke("update_combo", { id, ...input });
 }
 
@@ -77,10 +74,7 @@ export async function duplicateCombo(id: string): Promise<Combo> {
 /**
  * Move a combo to a different group
  */
-export async function moveComboToGroup(
-  comboId: string,
-  groupId: string
-): Promise<void> {
+export async function moveComboToGroup(comboId: string, groupId: string): Promise<void> {
   return invoke("move_combo_to_group", { comboId, groupId });
 }
 
@@ -124,10 +118,7 @@ export async function createGroup(input: CreateGroupInput): Promise<Group> {
 /**
  * Update an existing group
  */
-export async function updateGroup(
-  id: string,
-  input: UpdateGroupInput
-): Promise<Group> {
+export async function updateGroup(id: string, input: UpdateGroupInput): Promise<Group> {
   return invoke("update_group", { id, ...input });
 }
 
@@ -218,7 +209,7 @@ export async function setTrayEnabled(enabled: boolean): Promise<void> {
 export async function importCombos(
   content: string,
   format: string,
-  conflictResolution: string
+  conflictResolution: string,
 ): Promise<ImportResult> {
   return invoke("import_combos", { content, format, conflictResolution });
 }

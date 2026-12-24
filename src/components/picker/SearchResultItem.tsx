@@ -61,9 +61,7 @@ export function SearchResultItem({
           <div className="flex items-start justify-between gap-3">
             <div className="flex-1 min-w-0">
               {/* Combo name */}
-              <div className="font-semibold text-gray-900 truncate">
-                {combo.name}
-              </div>
+              <div className="font-semibold text-gray-900 truncate">{combo.name}</div>
 
               {/* Keyword */}
               <div className="mt-1 flex items-center gap-2">

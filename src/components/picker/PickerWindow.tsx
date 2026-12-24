@@ -33,7 +33,7 @@ export function PickerWindow() {
   useEffect(() => {
     if (resultsContainerRef.current) {
       const selectedElement = resultsContainerRef.current.querySelector(
-        `[data-index="${selectedIndex}"]`
+        `[data-index="${selectedIndex}"]`,
       );
       if (selectedElement && typeof selectedElement.scrollIntoView === "function") {
         selectedElement.scrollIntoView({
@@ -49,7 +49,7 @@ export function PickerWindow() {
     (e: React.ChangeEvent<HTMLInputElement>) => {
       search(e.target.value);
     },
-    [search]
+    [search],
   );
 
   // Handle clear button click
@@ -112,7 +112,7 @@ export function PickerWindow() {
           break;
       }
     },
-    [moveSelection, handleInsert, handleCopy]
+    [moveSelection, handleInsert, handleCopy],
   );
 
   // Handle result item click
@@ -120,7 +120,7 @@ export function PickerWindow() {
     (index: number) => {
       setSelectedIndex(index);
     },
-    [setSelectedIndex]
+    [setSelectedIndex],
   );
 
   // Handle result item double-click
@@ -134,7 +134,7 @@ export function PickerWindow() {
       const group = groups.find((g) => g.id === groupId);
       return group?.name || "Unknown";
     },
-    [groups]
+    [groups],
   );
 
   return (
@@ -155,7 +155,9 @@ export function PickerWindow() {
             spellCheck={false}
             aria-label="Search for a combo"
             aria-controls="picker-results"
-            aria-activedescendant={results.length > 0 ? `picker-result-${selectedIndex}` : undefined}
+            aria-activedescendant={
+              results.length > 0 ? `picker-result-${selectedIndex}` : undefined
+            }
           />
           {query && (
             <button
@@ -175,11 +177,15 @@ export function PickerWindow() {
             <span>Navigate</span>
           </div>
           <div className="flex items-center gap-1">
-            <kbd className="px-1.5 py-0.5 bg-white border border-gray-300 rounded text-xs">Enter</kbd>
+            <kbd className="px-1.5 py-0.5 bg-white border border-gray-300 rounded text-xs">
+              Enter
+            </kbd>
             <span>Insert</span>
           </div>
           <div className="flex items-center gap-1">
-            <kbd className="px-1.5 py-0.5 bg-white border border-gray-300 rounded text-xs">Ctrl+Enter</kbd>
+            <kbd className="px-1.5 py-0.5 bg-white border border-gray-300 rounded text-xs">
+              Ctrl+Enter
+            </kbd>
             <span>Copy</span>
           </div>
           <div className="flex items-center gap-1">
@@ -190,10 +196,7 @@ export function PickerWindow() {
       </div>
 
       {/* Results List */}
-      <div
-        ref={resultsContainerRef}
-        className="flex-1 overflow-y-auto overscroll-contain"
-      >
+      <div ref={resultsContainerRef} className="flex-1 overflow-y-auto overscroll-contain">
         {loading && (
           <div className="flex items-center justify-center h-32 text-gray-500">
             <div className="flex items-center gap-2">
@@ -219,7 +222,12 @@ export function PickerWindow() {
         )}
 
         {!loading && !error && results.length > 0 && (
-          <div className="divide-y divide-gray-100" role="listbox" id="picker-results" aria-label="Search results">
+          <div
+            className="divide-y divide-gray-100"
+            role="listbox"
+            id="picker-results"
+            aria-label="Search results"
+          >
             {results.map((combo, index) => (
               <SearchResultItem
                 key={combo.id}

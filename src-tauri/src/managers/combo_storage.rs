@@ -7,7 +7,6 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
 
-use fs2::FileExt;
 use serde_json::Value;
 use tracing;
 
@@ -60,8 +59,7 @@ impl ComboStorage {
         }
 
         let file = File::open(&self.path)?;
-        file.lock_shared()
-            .map_err(|_| StorageError::FileLocked)?;
+        fs2::FileExt::lock_shared(&file).map_err(|_| StorageError::FileLocked)?;
 
         let content = fs::read_to_string(&self.path)?;
 
@@ -133,11 +131,7 @@ impl ComboStorage {
 /// Migrates a combo library JSON value from one schema version to another.
 ///
 /// Each migration step is applied sequentially (from -> from+1 -> ... -> to).
-pub fn migrate_combo_library(
-    mut value: Value,
-    from: u32,
-    to: u32,
-) -> Result<Value, StorageError> {
+pub fn migrate_combo_library(mut value: Value, from: u32, to: u32) -> Result<Value, StorageError> {
     let mut current = from;
     while current < to {
         value = migrate_combo_library_step(value, current)?;
@@ -148,14 +142,12 @@ pub fn migrate_combo_library(
 
 /// Performs a single migration step from `version` to `version + 1`.
 fn migrate_combo_library_step(_value: Value, version: u32) -> Result<Value, StorageError> {
-    match version {
-        // Future migrations go here, e.g.:
-        // 1 => migrate_v1_to_v2(value),
-        _ => Err(StorageError::MigrationFailed(format!(
-            "No migration path from version {version} to {}",
-            version + 1
-        ))),
-    }
+    // No migrations exist yet. When one is added, match on `version` here, e.g.:
+    // 1 => migrate_v1_to_v2(value),
+    Err(StorageError::MigrationFailed(format!(
+        "No migration path from version {version} to {}",
+        version + 1
+    )))
 }
 
 /// Writes data to a file atomically.
@@ -174,8 +166,7 @@ fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), StorageError>
 
     {
         let file = File::create(&tmp_path)?;
-        file.lock_exclusive()
-            .map_err(|_| StorageError::FileLocked)?;
+        fs2::FileExt::lock_exclusive(&file).map_err(|_| StorageError::FileLocked)?;
 
         let mut writer = std::io::BufWriter::new(&file);
         writer.write_all(data)?;
@@ -254,7 +245,10 @@ mod tests {
         storage.save(&library).expect("save");
 
         let tmp_path = path.with_extension("tmp");
-        assert!(!tmp_path.exists(), "temp file should be removed after atomic write");
+        assert!(
+            !tmp_path.exists(),
+            "temp file should be removed after atomic write"
+        );
     }
 
     #[test]

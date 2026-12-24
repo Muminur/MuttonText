@@ -183,9 +183,7 @@ export function InsertVariableMenu({ onInsert }: InsertVariableMenuProps) {
                   <div className="font-mono text-sm font-medium text-blue-600">
                     {variable.syntax}
                   </div>
-                  <div className="text-xs text-gray-600 mt-0.5">
-                    {variable.description}
-                  </div>
+                  <div className="text-xs text-gray-600 mt-0.5">{variable.description}</div>
                 </DropdownMenu.Item>
               ))}
             </div>

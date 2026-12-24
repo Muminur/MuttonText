@@ -181,9 +181,7 @@ export type CreateGroupInput = Omit<Group, "id" | "createdAt" | "modifiedAt">;
 /**
  * Input for updating an existing group (all fields optional)
  */
-export type UpdateGroupInput = Partial<
-  Omit<Group, "id" | "createdAt" | "modifiedAt">
->;
+export type UpdateGroupInput = Partial<Omit<Group, "id" | "createdAt" | "modifiedAt">>;
 
 // ========================================
 // Tray Types
@@ -217,11 +215,7 @@ export interface BackupInfo {
 // ========================================
 
 /** Supported import formats */
-export type ImportFormat =
-  | "beeftextJson"
-  | "beeftextCsv"
-  | "textExpanderCsv"
-  | "muttonTextJson";
+export type ImportFormat = "beeftextJson" | "beeftextCsv" | "textExpanderCsv" | "muttonTextJson";
 
 /** Supported export formats */
 export type ExportFormat = "muttonTextJson" | "textExpanderCsv" | "cheatsheetCsv";

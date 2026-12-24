@@ -87,12 +87,15 @@ impl fmt::Display for KeyAction {
 
 // ─── Evaluation context & result ─────────────────────────────────────────────
 
+/// Resolves a combo keyword to its snippet text.
+type ComboLookup<'a> = Box<dyn Fn(&str) -> Option<String> + 'a>;
+
 /// Context provided to the evaluator for resolving variables.
 pub struct EvalContext<'a> {
     /// Current clipboard text.
     pub clipboard_text: String,
     /// Lookup function: given a keyword, return the snippet text of that combo.
-    pub combo_lookup: Box<dyn Fn(&str) -> Option<String> + 'a>,
+    pub combo_lookup: ComboLookup<'a>,
     /// Current recursion depth (callers should start at 0).
     pub depth: usize,
     /// Set of keywords currently being expanded (for loop detection).
@@ -101,10 +104,7 @@ pub struct EvalContext<'a> {
 
 impl<'a> EvalContext<'a> {
     /// Create a new top-level evaluation context.
-    pub fn new(
-        clipboard_text: String,
-        combo_lookup: impl Fn(&str) -> Option<String> + 'a,
-    ) -> Self {
+    pub fn new(clipboard_text: String, combo_lookup: impl Fn(&str) -> Option<String> + 'a) -> Self {
         Self {
             clipboard_text,
             combo_lookup: Box::new(combo_lookup),
@@ -273,7 +273,6 @@ impl VariableEvaluator {
                         params,
                         ctx,
                         &mut text,
-                        &mut cursor_position,
                         &mut pending_inputs,
                         &mut key_actions,
                     )?;
@@ -309,7 +308,6 @@ impl VariableEvaluator {
         params: &[String],
         ctx: &mut EvalContext<'_>,
         text: &mut String,
-        _cursor_pos: &mut Option<usize>,
         pending_inputs: &mut Vec<String>,
         key_actions: &mut Vec<KeyAction>,
     ) -> Result<(), VariableError> {
@@ -339,7 +337,11 @@ impl VariableEvaluator {
                 } else if params.len() >= 2 {
                     // #{dateTime:shift:format}
                     let shifted = apply_time_shift(&params[0])?;
-                    let fmt = if params.len() > 1 { &params[1] } else { "%Y-%m-%d %H:%M:%S" };
+                    let fmt = if params.len() > 1 {
+                        &params[1]
+                    } else {
+                        "%Y-%m-%d %H:%M:%S"
+                    };
                     text.push_str(&shifted.format(fmt).to_string());
                 }
             }
@@ -438,9 +440,7 @@ impl VariableEvaluator {
             }
             "shortcut" => {
                 if let Some(keys) = params.first() {
-                    key_actions.push(KeyAction::Shortcut {
-                        keys: keys.clone(),
-                    });
+                    key_actions.push(KeyAction::Shortcut { keys: keys.clone() });
                 }
             }
             "delay" => {
@@ -499,10 +499,10 @@ fn apply_time_shift(shift: &str) -> Result<NaiveDateTime, VariableError> {
         return Ok(now);
     }
 
-    let (sign, rest) = if shift.starts_with('+') {
-        (1i64, &shift[1..])
-    } else if shift.starts_with('-') {
-        (-1i64, &shift[1..])
+    let (sign, rest) = if let Some(rest) = shift.strip_prefix('+') {
+        (1i64, rest)
+    } else if let Some(rest) = shift.strip_prefix('-') {
+        (-1i64, rest)
     } else {
         (1i64, shift)
     };
@@ -658,7 +658,9 @@ mod tests {
     fn test_clipboard_variable() {
         let evaluator = VariableEvaluator::new();
         let mut ctx = EvalContext::new("copied text".into(), |_| None);
-        let result = evaluator.evaluate("Pasted: #{clipboard}", &mut ctx).unwrap();
+        let result = evaluator
+            .evaluate("Pasted: #{clipboard}", &mut ctx)
+            .unwrap();
         assert_eq!(result.text, "Pasted: copied text");
     }
 
@@ -965,8 +967,7 @@ mod tests {
         // Non-allowlisted var should be rejected
         let evaluator = VariableEvaluator::new();
         let mut ctx = EvalContext::new(String::new(), |_| None);
-        let result = evaluator
-            .evaluate("#{envVar:MUTTONTEXT_NONEXISTENT_VAR_XYZ}", &mut ctx);
+        let result = evaluator.evaluate("#{envVar:MUTTONTEXT_NONEXISTENT_VAR_XYZ}", &mut ctx);
         assert!(result.is_err());
     }
 
@@ -1005,9 +1006,7 @@ mod tests {
     fn test_key_invalid_count() {
         let evaluator = VariableEvaluator::new();
         let mut ctx = EvalContext::new(String::new(), |_| None);
-        let err = evaluator
-            .evaluate("#{key:Tab:abc}", &mut ctx)
-            .unwrap_err();
+        let err = evaluator.evaluate("#{key:Tab:abc}", &mut ctx).unwrap_err();
         assert!(matches!(err, VariableError::InvalidKeyCount(_)));
     }
 
@@ -1015,9 +1014,7 @@ mod tests {
     fn test_shortcut() {
         let evaluator = VariableEvaluator::new();
         let mut ctx = EvalContext::new(String::new(), |_| None);
-        let result = evaluator
-            .evaluate("#{shortcut:Ctrl+C}", &mut ctx)
-            .unwrap();
+        let result = evaluator.evaluate("#{shortcut:Ctrl+C}", &mut ctx).unwrap();
         assert_eq!(
             result.key_actions[0],
             KeyAction::Shortcut {
@@ -1096,9 +1093,7 @@ mod tests {
     fn test_unknown_variable_passthrough() {
         let evaluator = VariableEvaluator::new();
         let mut ctx = EvalContext::new(String::new(), |_| None);
-        let result = evaluator
-            .evaluate("#{unknownVar:param}", &mut ctx)
-            .unwrap();
+        let result = evaluator.evaluate("#{unknownVar:param}", &mut ctx).unwrap();
         assert_eq!(result.text, "#{unknownVar:param}");
     }
 
@@ -1158,7 +1153,7 @@ mod tests {
 
     #[test]
     fn test_default_evaluator() {
-        let _e = VariableEvaluator::default();
+        let _e = <VariableEvaluator as Default>::default();
     }
 
     // ── Security tests ───────────────────────────────────────────────────
@@ -1202,8 +1197,8 @@ mod tests {
         let mut ctx = EvalContext::new(String::new(), |_| None);
         // Create a snippet with more than MAX_VARIABLES_PER_SNIPPET (100)
         let mut snippet = String::new();
-        for i in 0..101 {
-            snippet.push_str(&format!("#{{clipboard}}"));
+        for _ in 0..101 {
+            snippet.push_str("#{clipboard}");
         }
         let err = evaluator.evaluate(&snippet, &mut ctx).unwrap_err();
         assert!(matches!(err, VariableError::TooManyVariables { .. }));
@@ -1214,9 +1209,7 @@ mod tests {
         let evaluator = VariableEvaluator::new();
         let mut ctx = EvalContext::new(String::new(), |_| None);
         // Try to simulate 1000 key presses (exceeds MAX_KEY_COUNT of 50)
-        let err = evaluator
-            .evaluate("#{key:Tab:1000}", &mut ctx)
-            .unwrap_err();
+        let err = evaluator.evaluate("#{key:Tab:1000}", &mut ctx).unwrap_err();
         assert!(matches!(err, VariableError::InvalidKeyCount(_)));
     }
 

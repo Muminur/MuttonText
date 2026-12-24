@@ -54,8 +54,7 @@ export const useComboStore = create<ComboState>((set, get) => ({
       const combos = await api.getAllCombos();
       set({ combos, loading: false });
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to load combos";
+      const errorMessage = error instanceof Error ? error.message : "Failed to load combos";
       set({ error: errorMessage, loading: false });
     }
   },
@@ -119,8 +118,7 @@ export const useComboStore = create<ComboState>((set, get) => ({
       }));
       return newCombo;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to create combo";
+      const errorMessage = error instanceof Error ? error.message : "Failed to create combo";
       set({ error: errorMessage });
       throw error;
     }
@@ -132,14 +130,11 @@ export const useComboStore = create<ComboState>((set, get) => ({
     try {
       const updatedCombo = await api.updateCombo(id, input);
       set((state) => ({
-        combos: state.combos.map((combo) =>
-          combo.id === id ? updatedCombo : combo
-        ),
+        combos: state.combos.map((combo) => (combo.id === id ? updatedCombo : combo)),
       }));
       return updatedCombo;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to update combo";
+      const errorMessage = error instanceof Error ? error.message : "Failed to update combo";
       set({ error: errorMessage });
       throw error;
     }
@@ -160,8 +155,7 @@ export const useComboStore = create<ComboState>((set, get) => ({
         };
       });
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to delete combo";
+      const errorMessage = error instanceof Error ? error.message : "Failed to delete combo";
       set({ error: errorMessage });
       throw error;
     }
@@ -177,8 +171,7 @@ export const useComboStore = create<ComboState>((set, get) => ({
       }));
       return duplicatedCombo;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to duplicate combo";
+      const errorMessage = error instanceof Error ? error.message : "Failed to duplicate combo";
       set({ error: errorMessage });
       throw error;
     }
@@ -192,16 +185,11 @@ export const useComboStore = create<ComboState>((set, get) => ({
       const updatedCombo = await api.getCombo(comboId);
       if (updatedCombo) {
         set((state) => ({
-          combos: state.combos.map((combo) =>
-            combo.id === comboId ? updatedCombo : combo
-          ),
+          combos: state.combos.map((combo) => (combo.id === comboId ? updatedCombo : combo)),
         }));
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error
-          ? error.message
-          : "Failed to move combo to group";
+      const errorMessage = error instanceof Error ? error.message : "Failed to move combo to group";
       set({ error: errorMessage });
       throw error;
     }
@@ -214,13 +202,12 @@ export const useComboStore = create<ComboState>((set, get) => ({
       const newEnabledState = await api.toggleCombo(id);
       set((state) => ({
         combos: state.combos.map((combo) =>
-          combo.id === id ? { ...combo, enabled: newEnabledState } : combo
+          combo.id === id ? { ...combo, enabled: newEnabledState } : combo,
         ),
       }));
       return newEnabledState;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to toggle combo";
+      const errorMessage = error instanceof Error ? error.message : "Failed to toggle combo";
       set({ error: errorMessage });
       throw error;
     }

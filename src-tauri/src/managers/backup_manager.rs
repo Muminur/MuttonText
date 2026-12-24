@@ -112,7 +112,10 @@ impl BackupManager {
     /// Restore a backup by its ID.
     pub fn restore_backup(&self, backup_id: &str) -> Result<BackupData, BackupError> {
         // Validate backup_id to prevent path traversal
-        if !backup_id.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+        if !backup_id
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+        {
             return Err(BackupError::InvalidBackupId(backup_id.to_string()));
         }
 
@@ -166,14 +169,17 @@ impl BackupManager {
             }
         }
 
-        backups.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        backups.sort_by_key(|b| std::cmp::Reverse(b.timestamp));
         Ok(backups)
     }
 
     /// Delete a backup by its ID.
     pub fn delete_backup(&self, backup_id: &str) -> Result<(), BackupError> {
         // Validate backup_id to prevent path traversal
-        if !backup_id.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+        if !backup_id
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+        {
             return Err(BackupError::InvalidBackupId(backup_id.to_string()));
         }
 
@@ -251,7 +257,9 @@ mod tests {
         let mgr = make_manager(&dir);
         let prefs = serde_json::json!({"theme": "dark"});
 
-        let info = mgr.create_backup(&sample_combos(), &sample_groups(), &prefs).unwrap();
+        let info = mgr
+            .create_backup(&sample_combos(), &sample_groups(), &prefs)
+            .unwrap();
         assert_eq!(info.combo_count, 1);
         assert!(info.path.exists());
 
@@ -393,7 +401,7 @@ mod tests {
         let result = mgr.restore_backup("../etc/passwd");
         assert!(result.is_err());
         match result.unwrap_err() {
-            BackupError::InvalidBackupId(_) => {},
+            BackupError::InvalidBackupId(_) => {}
             _ => panic!("Expected InvalidBackupId error"),
         }
     }
@@ -405,7 +413,7 @@ mod tests {
         let result = mgr.restore_backup("backup;rm -rf /");
         assert!(result.is_err());
         match result.unwrap_err() {
-            BackupError::InvalidBackupId(_) => {},
+            BackupError::InvalidBackupId(_) => {}
             _ => panic!("Expected InvalidBackupId error"),
         }
     }
@@ -419,7 +427,7 @@ mod tests {
         let result = mgr.restore_backup("20240101_120000_000");
         assert!(result.is_err());
         match result.unwrap_err() {
-            BackupError::NotFound(_) => {},
+            BackupError::NotFound(_) => {}
             _ => panic!("Expected NotFound error, not InvalidBackupId"),
         }
     }
@@ -431,7 +439,7 @@ mod tests {
         let result = mgr.delete_backup("../etc/passwd");
         assert!(result.is_err());
         match result.unwrap_err() {
-            BackupError::InvalidBackupId(_) => {},
+            BackupError::InvalidBackupId(_) => {}
             _ => panic!("Expected InvalidBackupId error"),
         }
     }
@@ -444,7 +452,7 @@ mod tests {
         let result = mgr.delete_backup("backup-2024_01_01");
         assert!(result.is_err());
         match result.unwrap_err() {
-            BackupError::NotFound(_) => {},
+            BackupError::NotFound(_) => {}
             _ => panic!("Expected NotFound error, not InvalidBackupId"),
         }
     }

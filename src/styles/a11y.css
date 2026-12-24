@@ -5,17 +5,17 @@
 
 :root {
   /* Accessible text colors - all meet WCAG AA 4.5:1 against white */
-  --a11y-text-primary: #1a1a1a;       /* ~16:1 */
-  --a11y-text-secondary: #4a4a4a;     /* ~8.5:1 */
-  --a11y-text-muted: #6b6b6b;         /* ~5.0:1 */
+  --a11y-text-primary: #1a1a1a; /* ~16:1 */
+  --a11y-text-secondary: #4a4a4a; /* ~8.5:1 */
+  --a11y-text-muted: #6b6b6b; /* ~5.0:1 */
   --a11y-text-on-primary: #ffffff;
 
   /* Accessible brand colors */
-  --a11y-primary: #1d4ed8;            /* blue-700, 6.5:1 on white */
-  --a11y-primary-hover: #1e40af;      /* blue-800 */
-  --a11y-error: #b91c1c;              /* red-700, 6.0:1 on white */
-  --a11y-success: #15803d;            /* green-700, 5.0:1 on white */
-  --a11y-warning: #a16207;            /* yellow-700, 4.6:1 on white */
+  --a11y-primary: #1d4ed8; /* blue-700, 6.5:1 on white */
+  --a11y-primary-hover: #1e40af; /* blue-800 */
+  --a11y-error: #b91c1c; /* red-700, 6.0:1 on white */
+  --a11y-success: #15803d; /* green-700, 5.0:1 on white */
+  --a11y-warning: #a16207; /* yellow-700, 4.6:1 on white */
 
   /* Focus ring */
   --a11y-focus-ring-color: #2563eb;

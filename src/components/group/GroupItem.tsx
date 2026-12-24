@@ -29,14 +29,9 @@ export const GroupItem: React.FC<GroupItemProps> = ({
   onDelete,
   onToggle,
 }) => {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: group.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: group.id,
+  });
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -44,11 +39,7 @@ export const GroupItem: React.FC<GroupItemProps> = ({
   };
 
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={isDragging ? "opacity-50" : ""}
-    >
+    <div ref={setNodeRef} style={style} className={isDragging ? "opacity-50" : ""}>
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div

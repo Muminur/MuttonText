@@ -37,8 +37,8 @@ pub struct ArboardProvider {
 impl ArboardProvider {
     /// Creates a new arboard-backed clipboard provider.
     pub fn new() -> Result<Self, ClipboardError> {
-        let clipboard = arboard::Clipboard::new()
-            .map_err(|e| ClipboardError::AccessFailed(e.to_string()))?;
+        let clipboard =
+            arboard::Clipboard::new().map_err(|e| ClipboardError::AccessFailed(e.to_string()))?;
         Ok(Self { clipboard })
     }
 }
@@ -332,7 +332,10 @@ mod tests {
         let mut mgr = ClipboardManager::new(MockProvider::new("content"));
         let result = mgr.restore();
         assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), ClipboardError::NothingToRestore));
+        assert!(matches!(
+            result.unwrap_err(),
+            ClipboardError::NothingToRestore
+        ));
     }
 
     #[test]

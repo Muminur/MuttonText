@@ -100,9 +100,7 @@ impl Default for SubstitutionConfig {
 
 /// Sends a single key event via rdev, with a configurable delay.
 fn send_key_event(event_type: EventType, delay: Duration) -> Result<(), SubstitutionError> {
-    simulate(&event_type).map_err(|e| {
-        SubstitutionError::SimulationFailed(format!("{:?}", e))
-    })?;
+    simulate(&event_type).map_err(|e| SubstitutionError::SimulationFailed(format!("{:?}", e)))?;
     thread::sleep(delay);
     Ok(())
 }
@@ -119,14 +117,20 @@ fn press_key(key: Key, delay: Duration) -> Result<(), SubstitutionError> {
 /// Sends all backspace key events through CGEventPost with minimal delay,
 /// bypassing rdev::simulate which adds overhead on macOS Ventura.
 #[cfg(target_os = "macos")]
-fn delete_keyword_macos(count: usize, _config: &SubstitutionConfig) -> Result<(), SubstitutionError> {
+fn delete_keyword_macos(
+    count: usize,
+    _config: &SubstitutionConfig,
+) -> Result<(), SubstitutionError> {
     if count > MAX_KEYWORD_LENGTH {
         return Err(SubstitutionError::KeywordTooLong(count, MAX_KEYWORD_LENGTH));
     }
     if count == 0 {
         return Ok(());
     }
-    tracing::debug!("Deleting {} characters via macOS CGEvent backspace (fast)", count);
+    tracing::debug!(
+        "Deleting {} characters via macOS CGEvent backspace (fast)",
+        count
+    );
 
     use std::ffi::c_void;
 
@@ -254,7 +258,10 @@ pub fn insert_via_clipboard_macos<P: ClipboardProvider>(
     clipboard_mgr: &mut ClipboardManager<P>,
     config: &SubstitutionConfig,
 ) -> Result<(), SubstitutionError> {
-    tracing::debug!("Inserting via macOS clipboard paste (CGEvent): {} chars", text.len());
+    tracing::debug!(
+        "Inserting via macOS clipboard paste (CGEvent): {} chars",
+        text.len()
+    );
 
     use std::ffi::c_void;
 
@@ -278,10 +285,10 @@ pub fn insert_via_clipboard_macos<P: ClipboardProvider>(
         fn CFRelease(cf: *const c_void);
     }
 
-    const PRIVATE_STATE: i32 = -1;      // kCGEventSourceStatePrivate
+    const PRIVATE_STATE: i32 = -1; // kCGEventSourceStatePrivate
     const HID_EVENT_TAP: u32 = 0;
-    const V_KEYCODE: u16 = 9;           // macOS virtual keycode for 'v'
-    const CMD_FLAG: u64 = 0x00100000;   // kCGEventFlagMaskCommand
+    const V_KEYCODE: u16 = 9; // macOS virtual keycode for 'v'
+    const CMD_FLAG: u64 = 0x00100000; // kCGEventFlagMaskCommand
 
     // Preserve current clipboard
     clipboard_mgr.preserve()?;
@@ -319,7 +326,9 @@ pub fn insert_via_clipboard_macos<P: ClipboardProvider>(
     }
 
     // Wait for paste to complete before restoring clipboard
-    std::thread::sleep(std::time::Duration::from_millis(config.paste_restore_delay_ms));
+    std::thread::sleep(std::time::Duration::from_millis(
+        config.paste_restore_delay_ms,
+    ));
 
     // Restore clipboard
     clipboard_mgr.restore()?;
@@ -334,7 +343,10 @@ pub fn insert_via_clipboard_macos<P: ClipboardProvider>(
 /// codepoints as virtual keycodes on macOS (CGKeyCodes map physical keys,
 /// not characters).
 #[cfg(target_os = "macos")]
-fn insert_via_keystrokes_macos(text: &str, config: &SubstitutionConfig) -> Result<(), SubstitutionError> {
+fn insert_via_keystrokes_macos(
+    text: &str,
+    config: &SubstitutionConfig,
+) -> Result<(), SubstitutionError> {
     use std::ffi::c_void;
 
     type CGEventRef = *mut c_void;
@@ -348,11 +360,7 @@ fn insert_via_keystrokes_macos(text: &str, config: &SubstitutionConfig) -> Resul
             virtual_key: u16,
             key_down: bool,
         ) -> CGEventRef;
-        fn CGEventKeyboardSetUnicodeString(
-            event: CGEventRef,
-            length: u64,
-            string: *const u16,
-        );
+        fn CGEventKeyboardSetUnicodeString(event: CGEventRef, length: u64, string: *const u16);
         fn CGEventPost(tap: u32, event: CGEventRef);
     }
 
@@ -366,7 +374,10 @@ fn insert_via_keystrokes_macos(text: &str, config: &SubstitutionConfig) -> Resul
     // kCGHIDEventTap = 0
     const HID_EVENT_TAP: u32 = 0;
 
-    tracing::debug!("Inserting via macOS CGEvent keystrokes: {} chars", text.len());
+    tracing::debug!(
+        "Inserting via macOS CGEvent keystrokes: {} chars",
+        text.len()
+    );
     let delay = Duration::from_millis(config.key_delay_ms);
 
     unsafe {
@@ -383,9 +394,10 @@ fn insert_via_keystrokes_macos(text: &str, config: &SubstitutionConfig) -> Resul
                 if !source.is_null() {
                     CFRelease(source as *const c_void);
                 }
-                return Err(SubstitutionError::SimulationFailed(
-                    format!("CGEventCreateKeyboardEvent failed for '{}'", ch),
-                ));
+                return Err(SubstitutionError::SimulationFailed(format!(
+                    "CGEventCreateKeyboardEvent failed for '{}'",
+                    ch
+                )));
             }
             CGEventKeyboardSetUnicodeString(key_down, len as u64, utf16.as_ptr());
             CGEventPost(HID_EVENT_TAP, key_down);
@@ -416,15 +428,21 @@ fn insert_via_keystrokes_macos(text: &str, config: &SubstitutionConfig) -> Resul
 ///
 /// On macOS, uses CoreGraphics `CGEventKeyboardSetUnicodeString` for correct
 /// Unicode character injection. On other platforms, uses rdev's simulate API.
-pub fn insert_via_keystrokes(text: &str, config: &SubstitutionConfig) -> Result<(), SubstitutionError> {
+pub fn insert_via_keystrokes(
+    text: &str,
+    config: &SubstitutionConfig,
+) -> Result<(), SubstitutionError> {
     if text.len() > MAX_SNIPPET_SIZE {
-        return Err(SubstitutionError::SnippetTooLarge(text.len(), MAX_SNIPPET_SIZE));
+        return Err(SubstitutionError::SnippetTooLarge(
+            text.len(),
+            MAX_SNIPPET_SIZE,
+        ));
     }
     tracing::debug!("Inserting via keystrokes: {} chars", text.len());
 
     #[cfg(target_os = "macos")]
     {
-        return insert_via_keystrokes_macos(text, config);
+        insert_via_keystrokes_macos(text, config)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -448,11 +466,18 @@ pub fn insert_via_keystrokes(text: &str, config: &SubstitutionConfig) -> Result<
 /// applications (especially browsers like Firefox/Chrome) to fully process the last
 /// keystroke before xdotool starts deleting. Without this delay, the first character
 /// of the keyword may remain undeleted in browser text fields.
-pub fn delete_keyword_xdotool(count: usize, config: &SubstitutionConfig) -> Result<(), SubstitutionError> {
+pub fn delete_keyword_xdotool(
+    count: usize,
+    config: &SubstitutionConfig,
+) -> Result<(), SubstitutionError> {
     if count > MAX_KEYWORD_LENGTH {
         return Err(SubstitutionError::KeywordTooLong(count, MAX_KEYWORD_LENGTH));
     }
-    tracing::debug!("Deleting {} characters via xdotool backspace (with {}ms pre-deletion delay)", count, config.pre_deletion_delay_ms);
+    tracing::debug!(
+        "Deleting {} characters via xdotool backspace (with {}ms pre-deletion delay)",
+        count,
+        config.pre_deletion_delay_ms
+    );
 
     // Wait for the target app to fully process the last keystroke
     // This is critical for browsers (Firefox, Chrome) which have async input processing
@@ -473,7 +498,10 @@ pub fn delete_keyword_xdotool(count: usize, config: &SubstitutionConfig) -> Resu
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(SubstitutionError::SimulationFailed(format!("xdotool key error: {}", stderr)));
+        return Err(SubstitutionError::SimulationFailed(format!(
+            "xdotool key error: {}",
+            stderr
+        )));
     }
 
     Ok(())
@@ -484,9 +512,15 @@ pub fn delete_keyword_xdotool(count: usize, config: &SubstitutionConfig) -> Resu
 /// This method works in terminals (including Claude Code CLI) by using the
 /// external xdotool command instead of rdev's Key::Unknown which doesn't work
 /// in terminals.
-pub fn insert_via_xdotool(text: &str, config: &SubstitutionConfig) -> Result<(), SubstitutionError> {
+pub fn insert_via_xdotool(
+    text: &str,
+    config: &SubstitutionConfig,
+) -> Result<(), SubstitutionError> {
     if text.len() > MAX_SNIPPET_SIZE {
-        return Err(SubstitutionError::SnippetTooLarge(text.len(), MAX_SNIPPET_SIZE));
+        return Err(SubstitutionError::SnippetTooLarge(
+            text.len(),
+            MAX_SNIPPET_SIZE,
+        ));
     }
     tracing::debug!("Inserting via xdotool: {} chars", text.len());
 
@@ -502,7 +536,10 @@ pub fn insert_via_xdotool(text: &str, config: &SubstitutionConfig) -> Result<(),
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(SubstitutionError::SimulationFailed(format!("xdotool error: {}", stderr)));
+        return Err(SubstitutionError::SimulationFailed(format!(
+            "xdotool error: {}",
+            stderr
+        )));
     }
 
     Ok(())
@@ -521,7 +558,10 @@ pub fn insert_via_osascript_paste_macos(
     config: &SubstitutionConfig,
 ) -> Result<(), SubstitutionError> {
     if text.len() > MAX_SNIPPET_SIZE {
-        return Err(SubstitutionError::SnippetTooLarge(text.len(), MAX_SNIPPET_SIZE));
+        return Err(SubstitutionError::SnippetTooLarge(
+            text.len(),
+            MAX_SNIPPET_SIZE,
+        ));
     }
     tracing::debug!("Inserting via macOS osascript paste: {} chars", text.len());
 
@@ -534,15 +574,19 @@ pub fn insert_via_osascript_paste_macos(
         .map_err(|e| SubstitutionError::SimulationFailed(format!("pbcopy spawn failed: {}", e)))?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(text.as_bytes())
-            .map_err(|e| SubstitutionError::SimulationFailed(format!("pbcopy write failed: {}", e)))?;
+        stdin.write_all(text.as_bytes()).map_err(|e| {
+            SubstitutionError::SimulationFailed(format!("pbcopy write failed: {}", e))
+        })?;
     }
 
-    let status = child.wait()
+    let status = child
+        .wait()
         .map_err(|e| SubstitutionError::SimulationFailed(format!("pbcopy wait failed: {}", e)))?;
 
     if !status.success() {
-        return Err(SubstitutionError::SimulationFailed("pbcopy exited with error".to_string()));
+        return Err(SubstitutionError::SimulationFailed(
+            "pbcopy exited with error".to_string(),
+        ));
     }
 
     // Delay to ensure clipboard content is committed
@@ -571,10 +615,10 @@ pub fn insert_via_osascript_paste_macos(
         fn CFRelease(cf: *const c_void);
     }
 
-    const PRIVATE_STATE: i32 = -1;      // kCGEventSourceStatePrivate
+    const PRIVATE_STATE: i32 = -1; // kCGEventSourceStatePrivate
     const HID_EVENT_TAP: u32 = 0;
     const V_KEYCODE: u16 = 9;
-    const CMD_FLAG: u64 = 0x00100000;   // kCGEventFlagMaskCommand
+    const CMD_FLAG: u64 = 0x00100000; // kCGEventFlagMaskCommand
 
     unsafe {
         let source = CGEventSourceCreate(PRIVATE_STATE);
@@ -601,7 +645,9 @@ pub fn insert_via_osascript_paste_macos(
     }
 
     // Wait for paste to complete
-    std::thread::sleep(std::time::Duration::from_millis(config.paste_restore_delay_ms));
+    std::thread::sleep(std::time::Duration::from_millis(
+        config.paste_restore_delay_ms,
+    ));
 
     Ok(())
 }
@@ -613,18 +659,26 @@ pub fn insert_via_osascript_paste_macos(
 /// the Accessibility framework.
 #[cfg(target_os = "macos")]
 #[allow(dead_code)] // Available as alternative to CGEvent-based deletion
-fn delete_keyword_osascript_macos(count: usize, config: &SubstitutionConfig) -> Result<(), SubstitutionError> {
+fn delete_keyword_osascript_macos(
+    count: usize,
+    config: &SubstitutionConfig,
+) -> Result<(), SubstitutionError> {
     if count > MAX_KEYWORD_LENGTH {
         return Err(SubstitutionError::KeywordTooLong(count, MAX_KEYWORD_LENGTH));
     }
     if count == 0 {
         return Ok(());
     }
-    tracing::debug!("Deleting {} characters via macOS osascript backspace", count);
+    tracing::debug!(
+        "Deleting {} characters via macOS osascript backspace",
+        count
+    );
 
     // Pre-deletion delay for browser compatibility
     if config.pre_deletion_delay_ms > 0 {
-        std::thread::sleep(std::time::Duration::from_millis(config.pre_deletion_delay_ms));
+        std::thread::sleep(std::time::Duration::from_millis(
+            config.pre_deletion_delay_ms,
+        ));
     }
 
     // Use osascript to send backspace key events via System Events
@@ -642,9 +696,10 @@ fn delete_keyword_osascript_macos(count: usize, config: &SubstitutionConfig) -> 
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(SubstitutionError::SimulationFailed(
-            format!("osascript error: {}", stderr),
-        ));
+        return Err(SubstitutionError::SimulationFailed(format!(
+            "osascript error: {}",
+            stderr
+        )));
     }
 
     Ok(())
@@ -691,7 +746,7 @@ impl SubstitutionEngine {
         #[cfg(target_os = "macos")]
         {
             delete_keyword_macos(keyword_len, &self.config)?;
-            return insert_via_clipboard_macos(snippet, clipboard_mgr, &self.config);
+            insert_via_clipboard_macos(snippet, clipboard_mgr, &self.config)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -718,7 +773,7 @@ impl SubstitutionEngine {
         #[cfg(target_os = "macos")]
         {
             delete_keyword_macos(keyword_len, &self.config)?;
-            return insert_via_keystrokes(snippet, &self.config);
+            insert_via_keystrokes(snippet, &self.config)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -750,7 +805,7 @@ impl SubstitutionEngine {
             // equivalent of xdotool. Uses CGEvent backspace for deletion
             // (fast and reliable) and osascript for paste.
             delete_keyword_macos(keyword_len, &self.config)?;
-            return insert_via_osascript_paste_macos(snippet, &self.config);
+            insert_via_osascript_paste_macos(snippet, &self.config)
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -786,7 +841,7 @@ pub fn insert_via_clipboard_chunked<P: ClipboardProvider>(
     tracing::debug!(
         "Chunked paste: {} chars in ~{} chunks",
         text.len(),
-        (text.len() + PASTE_CHUNK_SIZE - 1) / PASTE_CHUNK_SIZE
+        text.len().div_ceil(PASTE_CHUNK_SIZE)
     );
 
     // Preserve once at the start
@@ -811,7 +866,11 @@ pub fn insert_via_clipboard_chunked<P: ClipboardProvider>(
             #[link(name = "CoreGraphics", kind = "framework")]
             extern "C" {
                 fn CGEventSourceCreate(state_id: i32) -> CGEventSourceRef;
-                fn CGEventCreateKeyboardEvent(source: CGEventSourceRef, virtual_key: u16, key_down: bool) -> CGEventRef;
+                fn CGEventCreateKeyboardEvent(
+                    source: CGEventSourceRef,
+                    virtual_key: u16,
+                    key_down: bool,
+                ) -> CGEventRef;
                 fn CGEventSetFlags(event: CGEventRef, flags: u64);
                 fn CGEventPost(tap: u32, event: CGEventRef);
             }
@@ -982,12 +1041,16 @@ mod tests {
 
     struct AlwaysFocused;
     impl FocusChecker for AlwaysFocused {
-        fn is_target_focused(&self) -> bool { true }
+        fn is_target_focused(&self) -> bool {
+            true
+        }
     }
 
     struct NeverFocused;
     impl FocusChecker for NeverFocused {
-        fn is_target_focused(&self) -> bool { false }
+        fn is_target_focused(&self) -> bool {
+            false
+        }
     }
 
     #[test]
@@ -1061,7 +1124,10 @@ mod tests {
         let config = SubstitutionConfig::default();
         // Shift+Insert pastes from X11 PRIMARY selection, not CLIPBOARD.
         // arboard writes to CLIPBOARD, so we must use Ctrl+V on all platforms.
-        assert!(!config.use_shift_insert, "Should default to Ctrl+V (not Shift+Insert)");
+        assert!(
+            !config.use_shift_insert,
+            "Should default to Ctrl+V (not Shift+Insert)"
+        );
     }
 
     // ── Xdotool deletion tests ─────────────────────────────────
@@ -1071,7 +1137,10 @@ mod tests {
         let config = SubstitutionConfig::default();
         let result = delete_keyword_xdotool(MAX_KEYWORD_LENGTH + 1, &config);
         assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), SubstitutionError::KeywordTooLong(..)));
+        assert!(matches!(
+            result.unwrap_err(),
+            SubstitutionError::KeywordTooLong(..)
+        ));
     }
 
     #[test]
@@ -1080,7 +1149,7 @@ mod tests {
         // Note: This will actually try to run xdotool with --repeat 0
         // We can't test actual execution in CI, but we can test the validation logic
         // which should allow zero
-        assert!(MAX_KEYWORD_LENGTH > 0);
+        const { assert!(MAX_KEYWORD_LENGTH > 0) };
     }
 
     #[test]
@@ -1117,8 +1186,10 @@ mod tests {
     #[test]
     fn test_config_pre_deletion_delay_default() {
         let config = SubstitutionConfig::default();
-        assert_eq!(config.pre_deletion_delay_ms, 20,
-            "Default pre-deletion delay should be 20ms for browser compatibility");
+        assert_eq!(
+            config.pre_deletion_delay_ms, 20,
+            "Default pre-deletion delay should be 20ms for browser compatibility"
+        );
     }
 
     #[test]
@@ -1155,8 +1226,10 @@ mod tests {
         // paste_restore_delay_ms was increased from 50ms to 200ms to give target
         // applications enough time to read clipboard content before restoration
         let config = SubstitutionConfig::default();
-        assert_eq!(config.paste_restore_delay_ms, 200,
-            "Default paste restore delay should be 200ms for reliable clipboard paste");
+        assert_eq!(
+            config.paste_restore_delay_ms, 200,
+            "Default paste restore delay should be 200ms for reliable clipboard paste"
+        );
     }
 
     // ── macOS osascript paste validation ─────────────────────────
@@ -1171,7 +1244,10 @@ mod tests {
             let huge_text = "a".repeat(MAX_SNIPPET_SIZE + 1);
             let result = insert_via_osascript_paste_macos(&huge_text, &config);
             assert!(result.is_err());
-            assert!(matches!(result.unwrap_err(), SubstitutionError::SnippetTooLarge(..)));
+            assert!(matches!(
+                result.unwrap_err(),
+                SubstitutionError::SnippetTooLarge(..)
+            ));
         }
     }
 
@@ -1183,7 +1259,10 @@ mod tests {
             let config = SubstitutionConfig::default();
             let result = delete_keyword_osascript_macos(MAX_KEYWORD_LENGTH + 1, &config);
             assert!(result.is_err());
-            assert!(matches!(result.unwrap_err(), SubstitutionError::KeywordTooLong(..)));
+            assert!(matches!(
+                result.unwrap_err(),
+                SubstitutionError::KeywordTooLong(..)
+            ));
         }
     }
 

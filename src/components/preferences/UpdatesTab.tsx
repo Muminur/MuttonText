@@ -25,11 +25,11 @@ interface GitHubRelease {
 function getPlatformAsset(assets: ReleaseAsset[]): ReleaseAsset | undefined {
   const ua = navigator.userAgent.toLowerCase();
   if (ua.includes("mac")) return assets.find((a) => a.name.endsWith(".dmg"));
-  if (ua.includes("win")) return assets.find((a) => a.name.endsWith(".exe") || a.name.endsWith(".msi"));
+  if (ua.includes("win"))
+    return assets.find((a) => a.name.endsWith(".exe") || a.name.endsWith(".msi"));
   // Linux: prefer AppImage, then deb
   return (
-    assets.find((a) => a.name.endsWith(".AppImage")) ||
-    assets.find((a) => a.name.endsWith(".deb"))
+    assets.find((a) => a.name.endsWith(".AppImage")) || assets.find((a) => a.name.endsWith(".deb"))
   );
 }
 
@@ -46,7 +46,9 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
   };
 
   React.useEffect(() => {
-    getVersion().then(setCurrentVersion).catch(() => setCurrentVersion("unknown"));
+    getVersion()
+      .then(setCurrentVersion)
+      .catch(() => setCurrentVersion("unknown"));
   }, []);
 
   const handleCheckUpdates = async () => {
@@ -56,7 +58,7 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
     try {
       const response = await fetch(
         "https://api.github.com/repos/Muminur/MuttonText/releases/latest",
-        { headers: { Accept: "application/vnd.github+json" } }
+        { headers: { Accept: "application/vnd.github+json" } },
       );
       if (!response.ok) throw new Error(`GitHub API returned ${response.status}`);
 
@@ -81,7 +83,9 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
       }
     } catch (error) {
       setMessage(
-        error instanceof Error ? `Update check failed: ${error.message}` : "Failed to check for updates."
+        error instanceof Error
+          ? `Update check failed: ${error.message}`
+          : "Failed to check for updates.",
       );
     } finally {
       setChecking(false);
@@ -131,9 +135,7 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
           </button>
         </div>
 
-        {message && (
-          <p className="text-sm text-gray-600 dark:text-gray-400">{message}</p>
-        )}
+        {message && <p className="text-sm text-gray-600 dark:text-gray-400">{message}</p>}
 
         {updateAvailable && (
           <div className="rounded border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/30 p-4 space-y-3">

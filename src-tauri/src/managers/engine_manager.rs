@@ -13,23 +13,23 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 use crate::managers::{
-    clipboard_manager::{ClipboardManager, ArboardProvider},
+    clipboard_manager::{ArboardProvider, ClipboardManager},
     expansion_pipeline::ExpansionPipeline,
     input_manager::InputManager,
 };
-use crate::models::{Combo, Preferences};
 use crate::models::preferences::PasteMethod;
+use crate::models::{Combo, Preferences};
 use crate::platform::keyboard_hook::{FocusDetector, KeyboardHook};
 
 #[cfg(target_os = "linux")]
-use crate::platform::linux::{LinuxKeyboardHook, LinuxFocusDetector};
+use crate::platform::linux::{LinuxFocusDetector, LinuxKeyboardHook};
 
 #[cfg(target_os = "macos")]
 use crate::platform::macos::{IOHIDKeyboardHook, MacOSFocusDetector};
 
-// Windows support is not yet implemented, use mock for now
-#[cfg(target_os = "windows")]
-use crate::platform::mock::MockFocusDetector;
+// No capture or focus backend exists for other platforms: use inert fallbacks.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use crate::platform::{mock::MockFocusDetector, unsupported::UnsupportedKeyboardHook};
 
 /// Errors from engine operations.
 #[derive(Debug, Error)]
@@ -87,7 +87,10 @@ use crate::managers::expansion_pipeline::ExpansionResult;
 impl EngineManager {
     /// Checks if there's a match in the buffer without performing expansion.
     /// Returns the match result if found.
-    fn check_for_match(state: &mut EngineInner, buffer: &str) -> Option<crate::managers::matching::MatchResult> {
+    fn check_for_match(
+        state: &mut EngineInner,
+        buffer: &str,
+    ) -> Option<crate::managers::matching::MatchResult> {
         // Detect the currently focused application
         let current_app = state
             .focus_detector
@@ -98,7 +101,9 @@ impl EngineManager {
         let current_app_ref = current_app.as_deref();
 
         // Just check for match, don't perform expansion yet
-        state.expansion_pipeline.process_buffer(buffer, current_app_ref)
+        state
+            .expansion_pipeline
+            .process_buffer(buffer, current_app_ref)
     }
 
     /// Performs the expansion substitution using the provided match result.
@@ -109,25 +114,22 @@ impl EngineManager {
     ) -> Option<ExpansionResult> {
         // Perform the actual substitution based on paste method
         let substitution_result = match state.paste_method {
-            PasteMethod::Clipboard => {
-                state.expansion_pipeline.substitution().substitute_via_clipboard(
+            PasteMethod::Clipboard => state
+                .expansion_pipeline
+                .substitution()
+                .substitute_via_clipboard(
                     match_result.keyword_len,
                     &match_result.snippet,
                     &mut state.clipboard,
-                )
-            }
-            PasteMethod::SimulateKeystrokes => {
-                state.expansion_pipeline.substitution().substitute_via_keystrokes(
-                    match_result.keyword_len,
-                    &match_result.snippet,
-                )
-            }
-            PasteMethod::XdotoolType => {
-                state.expansion_pipeline.substitution().substitute_via_xdotool(
-                    match_result.keyword_len,
-                    &match_result.snippet,
-                )
-            }
+                ),
+            PasteMethod::SimulateKeystrokes => state
+                .expansion_pipeline
+                .substitution()
+                .substitute_via_keystrokes(match_result.keyword_len, &match_result.snippet),
+            PasteMethod::XdotoolType => state
+                .expansion_pipeline
+                .substitution()
+                .substitute_via_xdotool(match_result.keyword_len, &match_result.snippet),
         };
 
         match substitution_result {
@@ -149,8 +151,8 @@ impl EngineManager {
     pub fn new() -> Self {
         let mut input_manager = InputManager::new();
         let expansion_pipeline = ExpansionPipeline::with_defaults();
-        let clipboard = ClipboardManager::new_system()
-            .expect("Failed to initialize clipboard manager");
+        let clipboard =
+            ClipboardManager::new_system().expect("Failed to initialize clipboard manager");
 
         // Attach platform-specific keyboard hook and focus detector
         let hook: Box<dyn KeyboardHook> = Self::create_keyboard_hook();
@@ -184,15 +186,9 @@ impl EngineManager {
             Box::new(IOHIDKeyboardHook::new())
         }
 
-        #[cfg(target_os = "windows")]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
-            // Windows keyboard hook not yet implemented
-            compile_error!("Windows keyboard hook not yet implemented");
-        }
-
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-        {
-            compile_error!("Unsupported platform for keyboard hooks");
+            Box::new(UnsupportedKeyboardHook::new())
         }
     }
 
@@ -215,15 +211,10 @@ impl EngineManager {
             Box::new(MacOSFocusDetector::new())
         }
 
-        #[cfg(target_os = "windows")]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
-            // Windows focus detector not yet implemented, use mock as fallback
+            // Always reports an "Unknown" window
             Box::new(MockFocusDetector::new())
-        }
-
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-        {
-            compile_error!("Unsupported platform for focus detection");
         }
     }
 
@@ -249,18 +240,26 @@ impl EngineManager {
 
         // Always add MuttonText to excluded apps to prevent self-expansion
         let mut excluded_apps = prefs.excluded_apps.clone();
-        if !excluded_apps.iter().any(|app| app.to_lowercase() == "muttontext") {
+        if !excluded_apps
+            .iter()
+            .any(|app| app.to_lowercase() == "muttontext")
+        {
             excluded_apps.push("muttontext".to_string());
         }
 
         // Apply preferences with augmented exclusion list
         let mut prefs_with_self_exclusion = prefs.clone();
         prefs_with_self_exclusion.excluded_apps = excluded_apps;
-        inner.expansion_pipeline.apply_preferences(&prefs_with_self_exclusion);
+        inner
+            .expansion_pipeline
+            .apply_preferences(&prefs_with_self_exclusion);
 
         inner.paste_method = prefs.paste_method;
-        tracing::info!("Applied preferences to expansion engine (paste_method: {:?}, excluded_apps: {:?})",
-            prefs.paste_method, prefs_with_self_exclusion.excluded_apps);
+        tracing::info!(
+            "Applied preferences to expansion engine (paste_method: {:?}, excluded_apps: {:?})",
+            prefs.paste_method,
+            prefs_with_self_exclusion.excluded_apps
+        );
         Ok(())
     }
 
@@ -315,7 +314,9 @@ impl EngineManager {
                         std::thread::sleep(std::time::Duration::from_millis(5));
 
                         if let Ok(mut state) = inner_for_expansion.lock() {
-                            if let Some(expansion_result) = Self::perform_expansion(&mut state, match_result) {
+                            if let Some(expansion_result) =
+                                Self::perform_expansion(&mut state, match_result)
+                            {
                                 tracing::info!(
                                     "Expanded combo: '{}' → {} chars",
                                     expansion_result.keyword,
@@ -330,9 +331,9 @@ impl EngineManager {
                             // PHASE 4: Unsuppress AFTER a delay on a background thread.
                             // Queued events from the hook are discarded while suppressed,
                             // preventing re-triggering if the snippet contains the keyword.
-                            state.input_manager.unsuppress_after(
-                                std::time::Duration::from_millis(500)
-                            );
+                            state
+                                .input_manager
+                                .unsuppress_after(std::time::Duration::from_millis(500));
                         }
                     });
                 }
@@ -442,8 +443,10 @@ mod tests {
     #[test]
     fn test_engine_apply_preferences_stores_paste_method() {
         let engine = EngineManager::new();
-        let mut prefs = Preferences::default();
-        prefs.paste_method = PasteMethod::XdotoolType;
+        let prefs = Preferences {
+            paste_method: PasteMethod::XdotoolType,
+            ..Default::default()
+        };
 
         let result = engine.apply_preferences(&prefs);
         assert!(result.is_ok());

@@ -39,9 +39,7 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({ isOpen, onComple
           {[1, 2, 3].map((s) => (
             <div
               key={s}
-              className={`h-1 flex-1 rounded ${
-                s <= step ? "bg-blue-500" : "bg-gray-200"
-              }`}
+              className={`h-1 flex-1 rounded ${s <= step ? "bg-blue-500" : "bg-gray-200"}`}
             />
           ))}
         </div>
@@ -52,8 +50,8 @@ export const FirstRunWizard: React.FC<FirstRunWizardProps> = ({ isOpen, onComple
             <>
               <h2 className="text-2xl font-bold text-gray-900">Welcome to MuttonText</h2>
               <p className="mt-3 text-sm text-gray-600">
-                MuttonText is a text expansion tool that saves you time by replacing short
-                keywords with longer snippets of text. Let us get you set up.
+                MuttonText is a text expansion tool that saves you time by replacing short keywords
+                with longer snippets of text. Let us get you set up.
               </p>
             </>
           )}

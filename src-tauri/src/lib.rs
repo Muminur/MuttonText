@@ -8,21 +8,21 @@ use std::sync::Mutex;
 
 use tracing_subscriber::EnvFilter;
 
-use commands::AppState;
-use commands::shortcut_commands::ShortcutState;
-use commands::tray_commands::TrayMgrState;
-use commands::preferences_commands::PreferencesState;
 use commands::data_commands::{BackupState, UpdateState};
 use commands::engine_commands::EngineState;
+use commands::preferences_commands::PreferencesState;
+use commands::shortcut_commands::ShortcutState;
+use commands::tray_commands::TrayMgrState;
+use commands::AppState;
+use managers::backup_manager::BackupManager;
 use managers::combo_manager::ComboManager;
 use managers::combo_storage::ComboStorage;
-use managers::shortcut_manager::ShortcutManager;
-use managers::tray_manager::TrayManager;
-use managers::preferences_manager::PreferencesManager;
-use managers::backup_manager::BackupManager;
-use managers::update_manager::UpdateManager;
 use managers::engine_manager::EngineManager;
-use managers::storage::{get_combos_path, get_preferences_path, get_backups_dir};
+use managers::preferences_manager::PreferencesManager;
+use managers::shortcut_manager::ShortcutManager;
+use managers::storage::{get_backups_dir, get_combos_path, get_preferences_path};
+use managers::tray_manager::TrayManager;
+use managers::update_manager::UpdateManager;
 
 /// Initialize the tracing subscriber for structured logging.
 fn init_tracing() {
@@ -43,7 +43,8 @@ pub fn run() {
     let shortcut_manager = ShortcutManager::new();
     let tray_manager = TrayManager::new();
     let preferences_path = get_preferences_path().expect("Failed to resolve preferences.json path");
-    let preferences_manager = PreferencesManager::new(preferences_path).expect("Failed to initialize PreferencesManager");
+    let preferences_manager =
+        PreferencesManager::new(preferences_path).expect("Failed to initialize PreferencesManager");
     let backups_dir = get_backups_dir().expect("Failed to resolve backups directory");
     let backup_manager = BackupManager::new(backups_dir, 10);
     let update_manager = UpdateManager::new(env!("CARGO_PKG_VERSION").to_string());
@@ -71,15 +72,21 @@ pub fn run() {
 
     // Load initial combos and preferences into engine
     let combos = manager.get_all_combos();
-    engine_manager.load_combos(&combos).expect("Failed to load combos into engine");
+    engine_manager
+        .load_combos(&combos)
+        .expect("Failed to load combos into engine");
 
     let preferences = preferences_manager.get();
-    engine_manager.apply_preferences(&preferences).expect("Failed to apply preferences to engine");
+    engine_manager
+        .apply_preferences(preferences)
+        .expect("Failed to apply preferences to engine");
 
     // Always start the engine — rdev::listen will silently receive no events
     // if accessibility is not granted, but the AXIsProcessTrusted check can be
     // unreliable on macOS Ventura with ad-hoc signed apps.
-    engine_manager.start().expect("Failed to start expansion engine");
+    engine_manager
+        .start()
+        .expect("Failed to start expansion engine");
 
     // Capture start_at_login before moving preferences_manager into Tauri state
     let start_at_login = preferences.start_at_login;
@@ -189,6 +196,8 @@ pub fn run() {
 mod tests {
     #[test]
     fn test_app_crate_compiles() {
-        assert!(true);
+        // Compiling this module is the test. Do not reference `run` here: it links
+        // Tauri's dialog code, which needs a comctl32 v6 manifest that the Windows
+        // test binary does not have, so the whole test run would fail to start.
     }
 }

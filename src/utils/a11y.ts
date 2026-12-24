@@ -32,7 +32,7 @@ export const ARIA_LABELS = {
  */
 export function announceToScreenReader(
   message: string,
-  priority: "polite" | "assertive" = "polite"
+  priority: "polite" | "assertive" = "polite",
 ): void {
   const el = document.createElement("div");
   el.setAttribute("role", "status");
@@ -73,7 +73,7 @@ export function announceToScreenReader(
 export function getA11yProps(
   role: string,
   label: string,
-  extra: Record<string, string | boolean | number | undefined> = {}
+  extra: Record<string, string | boolean | number | undefined> = {},
 ): Record<string, string | boolean | number | undefined> {
   return {
     role,

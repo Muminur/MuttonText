@@ -31,7 +31,7 @@ function highlightVariables(text: string): React.ReactNode[] {
       nodes.push(
         <span key={`text-${i}`} className="text-gray-900 dark:text-gray-100">
           {text.substring(lastIndex, matchIndex)}
-        </span>
+        </span>,
       );
     }
 
@@ -39,7 +39,7 @@ function highlightVariables(text: string): React.ReactNode[] {
     nodes.push(
       <span key={`var-${i}`} className="text-blue-600 font-semibold">
         {match[0]}
-      </span>
+      </span>,
     );
 
     lastIndex = matchIndex + match[0].length;
@@ -50,7 +50,7 @@ function highlightVariables(text: string): React.ReactNode[] {
     nodes.push(
       <span key="text-end" className="text-gray-900 dark:text-gray-100">
         {text.substring(lastIndex)}
-      </span>
+      </span>,
     );
   }
 
@@ -59,7 +59,7 @@ function highlightVariables(text: string): React.ReactNode[] {
     nodes.push(
       <span key="text-all" className="text-gray-900 dark:text-gray-100">
         {text}
-      </span>
+      </span>,
     );
   }
 
@@ -125,7 +125,7 @@ export const SnippetEditor = forwardRef<HTMLTextAreaElement, SnippetEditorProps>
         />
       </div>
     );
-  }
+  },
 );
 
 SnippetEditor.displayName = "SnippetEditor";

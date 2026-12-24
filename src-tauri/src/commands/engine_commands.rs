@@ -1,7 +1,7 @@
 //! Tauri IPC commands for expansion engine control.
 
+use serde::{Deserialize, Serialize};
 use tauri::State;
-use serde::{Serialize, Deserialize};
 
 use super::error::CommandError;
 use crate::managers::engine_manager::{EngineManager, EngineStatus};

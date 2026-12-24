@@ -24,8 +24,12 @@ export const BehaviorTab: React.FC<BehaviorTabProps> = ({ preferences, onChange 
             className="h-4 w-4 rounded border-gray-300 text-blue-600"
           />
           <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Enable snippet expansion</span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">Globally enable or disable combo expansion</p>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Enable snippet expansion
+            </span>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Globally enable or disable combo expansion
+            </p>
           </div>
         </label>
 
@@ -37,20 +41,20 @@ export const BehaviorTab: React.FC<BehaviorTabProps> = ({ preferences, onChange 
             className="h-4 w-4 rounded border-gray-300 text-blue-600"
           />
           <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Play sound on expansion</span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">Play a sound when a combo is triggered</p>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Play sound on expansion
+            </span>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Play a sound when a combo is triggered
+            </p>
           </div>
         </label>
 
         <div className="space-y-2">
-          <label className="block text-sm font-medium text-gray-700">
-            Default matching mode
-          </label>
+          <label className="block text-sm font-medium text-gray-700">Default matching mode</label>
           <select
             value={preferences.defaultMatchingMode}
-            onChange={(e) =>
-              update({ defaultMatchingMode: e.target.value as "strict" | "loose" })
-            }
+            onChange={(e) => update({ defaultMatchingMode: e.target.value as "strict" | "loose" })}
             className="block w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
           >
             <option value="strict">Strict (word boundary)</option>
@@ -69,8 +73,12 @@ export const BehaviorTab: React.FC<BehaviorTabProps> = ({ preferences, onChange 
             className="h-4 w-4 rounded border-gray-300 text-blue-600"
           />
           <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Case-sensitive by default</span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">Default case sensitivity for new combos</p>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Case-sensitive by default
+            </span>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Default case sensitivity for new combos
+            </p>
           </div>
         </label>
       </div>

@@ -18,8 +18,7 @@ use std::sync::Arc;
 use std::thread;
 
 use crate::platform::keyboard_hook::{
-    FocusDetector, Key, KeyEvent, KeyEventType, KeyboardHook, Modifiers, PlatformError,
-    WindowInfo,
+    FocusDetector, Key, KeyEvent, KeyEventType, KeyboardHook, Modifiers, PlatformError, WindowInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -103,7 +102,7 @@ pub fn check_accessibility_permission_with_prompt(prompt: bool) -> PermissionSta
             num_values: isize,
             key_callbacks: *const std::ffi::c_void,
             value_callbacks: *const std::ffi::c_void,
-            ) -> *const std::ffi::c_void;
+        ) -> *const std::ffi::c_void;
         fn CFRelease(cf: *const std::ffi::c_void);
 
         // Well-known CF constants
@@ -413,7 +412,7 @@ impl KeyboardHook for MacOSKeyboardHook {
 
                 /// Returns true if the keycode is a modifier key
                 fn is_modifier_keycode(keycode: u16) -> bool {
-                    matches!(keycode, 54 | 55 | 56 | 57 | 58 | 59 | 60 | 61 | 62 | 63)
+                    matches!(keycode, 54..=63)
                 }
 
                 unsafe extern "C" fn tap_callback(
@@ -583,7 +582,8 @@ extern "C" {
     fn IOHIDManagerSetDeviceMatching(manager: *mut c_void, matching: *const c_void);
     fn IOHIDManagerRegisterInputValueCallback(
         manager: *mut c_void,
-        callback: unsafe extern "C" fn(*mut c_void, u32, *mut c_void, *mut c_void),
+        // Nullable: passing NULL deregisters the callback.
+        callback: Option<unsafe extern "C" fn(*mut c_void, u32, *mut c_void, *mut c_void)>,
         context: *mut c_void,
     );
     fn IOHIDManagerScheduleWithRunLoop(
@@ -733,7 +733,7 @@ fn hid_usage_to_key(usage: u32) -> Option<Key> {
         0x30 => Some(Key::Char(']')),  // Right Bracket
         0x31 => Some(Key::Char('\\')), // Backslash
         0x33 => Some(Key::Char(';')),  // Semicolon
-        0x34 => Some(Key::Char('\'')),  // Quote
+        0x34 => Some(Key::Char('\'')), // Quote
         0x35 => Some(Key::Char('`')),  // Grave Accent
         0x36 => Some(Key::Char(',')),  // Comma
         0x37 => Some(Key::Char('.')),  // Period
@@ -829,7 +829,12 @@ unsafe extern "C" fn hid_input_value_callback(
     }
 
     if let Some(key) = hid_usage_to_key(usage) {
-        tracing::debug!("HID event: {:?} (usage=0x{:02X}, type={:?})", key, usage, event_type);
+        tracing::debug!(
+            "HID event: {:?} (usage=0x{:02X}, type={:?})",
+            key,
+            usage,
+            event_type
+        );
 
         let modifiers = Modifiers {
             ctrl: ctx.ctrl_down.load(Ordering::SeqCst),
@@ -952,7 +957,7 @@ impl KeyboardHook for IOHIDKeyboardHook {
                     // 3. Register input value callback
                     IOHIDManagerRegisterInputValueCallback(
                         manager,
-                        hid_input_value_callback,
+                        Some(hid_input_value_callback),
                         ctx_ptr,
                     );
 
@@ -997,14 +1002,7 @@ impl KeyboardHook for IOHIDKeyboardHook {
                     IOHIDManagerClose(manager, 0);
                     IOHIDManagerUnscheduleFromRunLoop(manager, rl, kCFRunLoopDefaultMode);
                     // Deregister callback by passing null
-                    IOHIDManagerRegisterInputValueCallback(
-                        manager,
-                        std::mem::transmute::<
-                            *const c_void,
-                            unsafe extern "C" fn(*mut c_void, u32, *mut c_void, *mut c_void),
-                        >(std::ptr::null()),
-                        std::ptr::null_mut(),
-                    );
+                    IOHIDManagerRegisterInputValueCallback(manager, None, std::ptr::null_mut());
                     CFRelease(manager as *const c_void);
 
                     // Reclaim and drop the context

@@ -1,9 +1,10 @@
 [package]
 name = "muttontext"
-version = "0.0.1"
+version = "0.6.3"
 description = "Cross-platform text snippet expansion tool"
 authors = ["MuttonText Contributors"]
 edition = "2021"
+rust-version = "1.85"
 
 [lib]
 name = "muttontext_lib"

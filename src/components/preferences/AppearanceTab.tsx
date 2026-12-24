@@ -20,7 +20,9 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({ preferences, onCha
 
       <div className="space-y-4">
         <div className="space-y-2">
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Theme</label>
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+            Theme
+          </label>
           <div className="flex gap-3">
             {(["system", "light", "dark"] as const).map((theme) => (
               <button
@@ -46,8 +48,12 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({ preferences, onCha
             className="h-4 w-4 rounded border-gray-300 text-blue-600"
           />
           <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Show in system tray</span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">Display icon in the system notification area</p>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Show in system tray
+            </span>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Display icon in the system notification area
+            </p>
           </div>
         </label>
 
@@ -59,8 +65,12 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({ preferences, onCha
             className="h-4 w-4 rounded border-gray-300 text-blue-600"
           />
           <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Start at login</span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">Launch MuttonText when you log in</p>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Start at login
+            </span>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Launch MuttonText when you log in
+            </p>
           </div>
         </label>
 
@@ -72,8 +82,12 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({ preferences, onCha
             className="h-4 w-4 rounded border-gray-300 text-blue-600"
           />
           <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Start minimized</span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">Start minimized to system tray</p>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Start minimized
+            </span>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Start minimized to system tray
+            </p>
           </div>
         </label>
       </div>

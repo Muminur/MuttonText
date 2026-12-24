@@ -47,8 +47,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       const preferences = await api.getPreferences();
       set({ preferences, loading: false });
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to load preferences";
+      const errorMessage = error instanceof Error ? error.message : "Failed to load preferences";
       // Use defaults if backend not available
       set({ preferences: DEFAULT_PREFERENCES, error: errorMessage, loading: false });
     }
@@ -60,8 +59,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       await api.updatePreferences(prefs);
       set({ preferences: prefs });
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to update preferences";
+      const errorMessage = error instanceof Error ? error.message : "Failed to update preferences";
       set({ error: errorMessage });
       throw error;
     }
@@ -73,8 +71,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       const defaults = await api.resetPreferences();
       set({ preferences: defaults });
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to reset preferences";
+      const errorMessage = error instanceof Error ? error.message : "Failed to reset preferences";
       set({ error: errorMessage });
       throw error;
     }
@@ -94,8 +91,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
         });
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to add excluded app";
+      const errorMessage = error instanceof Error ? error.message : "Failed to add excluded app";
       set({ error: errorMessage });
       throw error;
     }
@@ -115,8 +111,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
         });
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Failed to remove excluded app";
+      const errorMessage = error instanceof Error ? error.message : "Failed to remove excluded app";
       set({ error: errorMessage });
       throw error;
     }

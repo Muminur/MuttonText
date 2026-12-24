@@ -12,7 +12,17 @@ import { EVENTS } from "@/lib/events";
  * Fixed width, scrollable if content overflows.
  */
 export const Sidebar: React.FC = () => {
-  const { groups, selectedGroupId, selectGroup, createGroup, updateGroup, deleteGroup, toggleGroup, reorderGroups, loadGroups } = useGroupStore();
+  const {
+    groups,
+    selectedGroupId,
+    selectGroup,
+    createGroup,
+    updateGroup,
+    deleteGroup,
+    toggleGroup,
+    reorderGroups,
+    loadGroups,
+  } = useGroupStore();
   const { combos, loadCombos } = useComboStore();
   const [editorOpen, setEditorOpen] = React.useState(false);
   const [editingGroup, setEditingGroup] = React.useState<Group | undefined>(undefined);
@@ -89,7 +99,11 @@ export const Sidebar: React.FC = () => {
 
   return (
     <>
-      <div className="flex h-full flex-col bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100" role="navigation" aria-label="Group navigation">
+      <div
+        className="flex h-full flex-col bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+        role="navigation"
+        aria-label="Group navigation"
+      >
         {/* Group list area */}
         <div className="flex-1 overflow-auto p-2" data-testid="group-list-area">
           <GroupList

@@ -44,14 +44,14 @@ function App() {
   }, []);
 
   const handleEnableAll = useCallback(async () => {
-    const disabledCombos = combos.filter(c => !c.enabled);
+    const disabledCombos = combos.filter((c) => !c.enabled);
     for (const combo of disabledCombos) {
       await toggleSingleCombo(combo.id);
     }
   }, [combos, toggleSingleCombo]);
 
   const handleDisableAll = useCallback(async () => {
-    const enabledCombos = combos.filter(c => c.enabled);
+    const enabledCombos = combos.filter((c) => c.enabled);
     for (const combo of enabledCombos) {
       await toggleSingleCombo(combo.id);
     }
@@ -78,10 +78,7 @@ function App() {
         <ComboList />
       </ContentArea>
 
-      <PreferencesDialog
-        isOpen={preferencesOpen}
-        onClose={() => setPreferencesOpen(false)}
-      />
+      <PreferencesDialog isOpen={preferencesOpen} onClose={() => setPreferencesOpen(false)} />
 
       <ImportDialog
         isOpen={importOpen}
@@ -91,15 +88,9 @@ function App() {
         }}
       />
 
-      <ExportDialog
-        isOpen={exportOpen}
-        onClose={() => setExportOpen(false)}
-      />
+      <ExportDialog isOpen={exportOpen} onClose={() => setExportOpen(false)} />
 
-      <BackupManager
-        isOpen={backupsOpen}
-        onClose={() => setBackupsOpen(false)}
-      />
+      <BackupManager isOpen={backupsOpen} onClose={() => setBackupsOpen(false)} />
     </MainLayout>
   );
 }

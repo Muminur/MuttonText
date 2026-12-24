@@ -165,8 +165,10 @@ mod tests {
         let path = tmp.path().join("prefs.json");
         let mut mgr = PreferencesManager::new(path.clone()).unwrap();
 
-        let mut prefs = Preferences::default();
-        prefs.play_sound = true;
+        let prefs = Preferences {
+            play_sound: true,
+            ..Default::default()
+        };
         mgr.update(prefs).unwrap();
 
         let loaded = PreferencesManager::load(&path).unwrap();
@@ -179,8 +181,10 @@ mod tests {
         let path = tmp.path().join("prefs.json");
         let mut mgr = PreferencesManager::new(path).unwrap();
 
-        let mut prefs = Preferences::default();
-        prefs.backup_interval_hours = 0;
+        let prefs = Preferences {
+            backup_interval_hours: 0,
+            ..Default::default()
+        };
         let result = mgr.update(prefs);
         assert!(result.is_err());
     }
@@ -191,8 +195,10 @@ mod tests {
         let path = tmp.path().join("prefs.json");
         let mut mgr = PreferencesManager::new(path).unwrap();
 
-        let mut prefs = Preferences::default();
-        prefs.max_backups = 0;
+        let prefs = Preferences {
+            max_backups: 0,
+            ..Default::default()
+        };
         let result = mgr.update(prefs);
         assert!(result.is_err());
     }
@@ -203,9 +209,11 @@ mod tests {
         let path = tmp.path().join("prefs.json");
         let mut mgr = PreferencesManager::new(path).unwrap();
 
-        let mut prefs = Preferences::default();
-        prefs.play_sound = true;
-        prefs.max_backups = 99;
+        let prefs = Preferences {
+            play_sound: true,
+            max_backups: 99,
+            ..Default::default()
+        };
         mgr.update(prefs).unwrap();
 
         mgr.reset_to_defaults().unwrap();
@@ -287,8 +295,10 @@ mod tests {
         let path = tmp.path().join("prefs.json");
         let mut mgr = PreferencesManager::new(path).unwrap();
 
-        let mut prefs = Preferences::default();
-        prefs.backup_interval_hours = 8761; // Exceeds 8760 (1 year)
+        let prefs = Preferences {
+            backup_interval_hours: 8761, // Exceeds 8760 (1 year)
+            ..Default::default()
+        };
         let result = mgr.update(prefs);
         assert!(result.is_err());
         match result.unwrap_err() {
@@ -305,8 +315,10 @@ mod tests {
         let path = tmp.path().join("prefs.json");
         let mut mgr = PreferencesManager::new(path).unwrap();
 
-        let mut prefs = Preferences::default();
-        prefs.max_backups = 1001; // Exceeds 1000
+        let prefs = Preferences {
+            max_backups: 1001, // Exceeds 1000
+            ..Default::default()
+        };
         let result = mgr.update(prefs);
         assert!(result.is_err());
         match result.unwrap_err() {
@@ -323,9 +335,11 @@ mod tests {
         let path = tmp.path().join("prefs.json");
         let mut mgr = PreferencesManager::new(path).unwrap();
 
-        let mut prefs = Preferences::default();
-        prefs.backup_interval_hours = 8760; // Exactly at limit
-        prefs.max_backups = 1000; // Exactly at limit
+        let prefs = Preferences {
+            backup_interval_hours: 8760, // Exactly at limit
+            max_backups: 1000,           // Exactly at limit
+            ..Default::default()
+        };
         let result = mgr.update(prefs);
         assert!(result.is_ok());
     }
@@ -334,8 +348,8 @@ mod tests {
 
     #[test]
     fn test_every_field_save_load_roundtrip() {
-        use crate::models::preferences::{PasteMethod, Theme};
         use crate::models::matching::MatchingMode;
+        use crate::models::preferences::{PasteMethod, Theme};
 
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("prefs.json");
@@ -362,21 +376,21 @@ mod tests {
         mgr.update(custom.clone()).unwrap();
 
         let loaded = PreferencesManager::load(&path).unwrap();
-        assert_eq!(loaded.enabled, false);
-        assert_eq!(loaded.play_sound, true);
-        assert_eq!(loaded.show_system_tray, false);
-        assert_eq!(loaded.start_at_login, true);
-        assert_eq!(loaded.start_minimized, true);
+        assert!(!loaded.enabled);
+        assert!(loaded.play_sound);
+        assert!(!loaded.show_system_tray);
+        assert!(loaded.start_at_login);
+        assert!(loaded.start_minimized);
         assert_eq!(loaded.default_matching_mode, MatchingMode::Loose);
-        assert_eq!(loaded.default_case_sensitive, true);
+        assert!(loaded.default_case_sensitive);
         assert_eq!(loaded.combo_trigger_shortcut, "Ctrl+Shift+E");
         assert_eq!(loaded.picker_shortcut, "Ctrl+Alt+P");
         assert_eq!(loaded.paste_method, PasteMethod::SimulateKeystrokes);
         assert_eq!(loaded.theme, Theme::Dark);
-        assert_eq!(loaded.backup_enabled, false);
+        assert!(!loaded.backup_enabled);
         assert_eq!(loaded.backup_interval_hours, 48);
         assert_eq!(loaded.max_backups, 25);
-        assert_eq!(loaded.auto_check_updates, false);
+        assert!(!loaded.auto_check_updates);
         assert_eq!(loaded.excluded_apps, vec!["1password", "keepass"]);
     }
 
@@ -388,8 +402,10 @@ mod tests {
         let path = tmp.path().join("prefs.json");
         let mut mgr = PreferencesManager::new(path.clone()).unwrap();
 
-        let mut prefs = Preferences::default();
-        prefs.paste_method = PasteMethod::XdotoolType;
+        let prefs = Preferences {
+            paste_method: PasteMethod::XdotoolType,
+            ..Default::default()
+        };
         mgr.update(prefs).unwrap();
 
         let loaded = PreferencesManager::load(&path).unwrap();
@@ -405,8 +421,10 @@ mod tests {
         let mut mgr = PreferencesManager::new(path.clone()).unwrap();
 
         for theme in [Theme::System, Theme::Light, Theme::Dark] {
-            let mut prefs = Preferences::default();
-            prefs.theme = theme;
+            let prefs = Preferences {
+                theme,
+                ..Default::default()
+            };
             mgr.update(prefs).unwrap();
 
             let loaded = PreferencesManager::load(&path).unwrap();
@@ -422,13 +440,23 @@ mod tests {
         let path = tmp.path().join("prefs.json");
         let mut mgr = PreferencesManager::new(path.clone()).unwrap();
 
-        for method in [PasteMethod::Clipboard, PasteMethod::SimulateKeystrokes, PasteMethod::XdotoolType] {
-            let mut prefs = Preferences::default();
-            prefs.paste_method = method;
+        for method in [
+            PasteMethod::Clipboard,
+            PasteMethod::SimulateKeystrokes,
+            PasteMethod::XdotoolType,
+        ] {
+            let prefs = Preferences {
+                paste_method: method,
+                ..Default::default()
+            };
             mgr.update(prefs).unwrap();
 
             let loaded = PreferencesManager::load(&path).unwrap();
-            assert_eq!(loaded.paste_method, method, "PasteMethod {:?} failed roundtrip", method);
+            assert_eq!(
+                loaded.paste_method, method,
+                "PasteMethod {:?} failed roundtrip",
+                method
+            );
         }
     }
 
@@ -441,43 +469,49 @@ mod tests {
         let mut mgr = PreferencesManager::new(path.clone()).unwrap();
 
         for mode in [MatchingMode::Strict, MatchingMode::Loose] {
-            let mut prefs = Preferences::default();
-            prefs.default_matching_mode = mode;
+            let prefs = Preferences {
+                default_matching_mode: mode,
+                ..Default::default()
+            };
             mgr.update(prefs).unwrap();
 
             let loaded = PreferencesManager::load(&path).unwrap();
-            assert_eq!(loaded.default_matching_mode, mode, "MatchingMode {:?} failed roundtrip", mode);
+            assert_eq!(
+                loaded.default_matching_mode, mode,
+                "MatchingMode {:?} failed roundtrip",
+                mode
+            );
         }
     }
 
     #[test]
     fn test_defaults_are_correct() {
-        use crate::models::preferences::{PasteMethod, Theme};
         use crate::models::matching::MatchingMode;
+        use crate::models::preferences::{PasteMethod, Theme};
 
         let prefs = Preferences::default();
-        assert_eq!(prefs.enabled, true);
-        assert_eq!(prefs.play_sound, false);
-        assert_eq!(prefs.show_system_tray, true);
-        assert_eq!(prefs.start_at_login, false);
-        assert_eq!(prefs.start_minimized, false);
+        assert!(prefs.enabled);
+        assert!(!prefs.play_sound);
+        assert!(prefs.show_system_tray);
+        assert!(!prefs.start_at_login);
+        assert!(!prefs.start_minimized);
         assert_eq!(prefs.default_matching_mode, MatchingMode::Strict);
-        assert_eq!(prefs.default_case_sensitive, false);
+        assert!(!prefs.default_case_sensitive);
         assert_eq!(prefs.combo_trigger_shortcut, "");
         assert_eq!(prefs.picker_shortcut, "Ctrl+Shift+Space");
         assert_eq!(prefs.paste_method, PasteMethod::default());
         assert_eq!(prefs.theme, Theme::System);
-        assert_eq!(prefs.backup_enabled, true);
+        assert!(prefs.backup_enabled);
         assert_eq!(prefs.backup_interval_hours, 24);
         assert_eq!(prefs.max_backups, 10);
-        assert_eq!(prefs.auto_check_updates, true);
+        assert!(prefs.auto_check_updates);
         assert!(prefs.excluded_apps.is_empty());
     }
 
     #[test]
     fn test_reset_restores_all_fields() {
-        use crate::models::preferences::{PasteMethod, Theme};
         use crate::models::matching::MatchingMode;
+        use crate::models::preferences::{PasteMethod, Theme};
 
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("prefs.json");
