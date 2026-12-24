@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">MuttonText logo: a short line of text expanding into a longer block</title>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1d4ed8"/>
+  <rect x="28" y="30" width="26" height="10" rx="5" fill="#fbbf24"/>
+  <rect x="62" y="23" width="6" height="24" rx="3" fill="#ffffff"/>
+  <rect x="28" y="60" width="72" height="10" rx="5" fill="#ffffff"/>
+  <rect x="28" y="78" width="72" height="10" rx="5" fill="#ffffff" fill-opacity="0.8"/>
+  <rect x="28" y="96" width="46" height="10" rx="5" fill="#ffffff" fill-opacity="0.6"/>
+</svg>
