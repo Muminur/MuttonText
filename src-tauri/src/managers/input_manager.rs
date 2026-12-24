@@ -5,8 +5,8 @@
 //! and focus changes. Consumers register a callback to be notified
 //! whenever the buffer content changes.
 
-use std::sync::{Arc, Mutex, MutexGuard};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::platform::keyboard_hook::{
     FocusDetector, Key, KeyEvent, KeyEventType, KeyboardHook, PlatformError, WindowInfo,
@@ -26,6 +26,9 @@ const DEFAULT_WORD_BOUNDARIES: &[char] = &[
     '/', '\\', '|', '"', '\'', '`', '~', '@', '#', '$', '%', '^', '&', '*', '-', '+', '=',
 ];
 
+/// Callback invoked with the current buffer after every change.
+type BufferChangeCallback = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Shared inner state protected by a mutex so the keyboard callback
 /// (running on the hook thread) can mutate the buffer safely.
 struct InputManagerInner {
@@ -34,7 +37,7 @@ struct InputManagerInner {
     is_paused: bool,
     word_boundary_chars: Vec<char>,
     last_window_info: Option<WindowInfo>,
-    on_buffer_change: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    on_buffer_change: Option<BufferChangeCallback>,
 }
 
 impl InputManagerInner {
@@ -261,7 +264,7 @@ impl InputManager {
             let changed = state
                 .last_window_info
                 .as_ref()
-                .map_or(true, |last| *last != info);
+                .is_none_or(|last| *last != info);
             if changed {
                 tracing::debug!("Focus changed to: {} ({})", info.app_name, info.title);
                 state.last_window_info = Some(info);
@@ -284,8 +287,18 @@ impl InputManager {
                 state.handle_backspace();
             }
             // These non-printable keys reset the buffer.
-            Key::Enter | Key::Escape | Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down
-            | Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::Delete => {
+            Key::Enter
+            | Key::Escape
+            | Key::Tab
+            | Key::Left
+            | Key::Right
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Delete => {
                 state.clear_buffer();
             }
             // Function keys reset the buffer.
@@ -325,8 +338,8 @@ impl Default for InputManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::mock::{MockFocusDetector, MockKeyboardHook};
     use crate::platform::keyboard_hook::Modifiers;
+    use crate::platform::mock::{MockFocusDetector, MockKeyboardHook};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// Helper: create a KeyEvent for a character press.
@@ -510,11 +523,8 @@ mod tests {
         {
             let mut state = lock_mutex(&mgr.inner);
             InputManager::process_key_event(&mut state, &char_press('a'));
-            let _release = KeyEvent::new(
-                Key::Char('a'),
-                KeyEventType::Release,
-                Modifiers::default(),
-            );
+            let _release =
+                KeyEvent::new(Key::Char('a'), KeyEventType::Release, Modifiers::default());
             // Release is filtered in start(); process_key_event does not
             // filter, but start() does. We test via the hook integration below.
             // Here just verify buffer stays 'a' after another press.
@@ -717,10 +727,7 @@ mod tests {
         {
             let mut state = lock_mutex(&mgr.inner);
             InputManager::process_key_event(&mut state, &char_press('o'));
-            InputManager::process_key_event(
-                &mut state,
-                &key_press(Key::Other("XF86Audio".into())),
-            );
+            InputManager::process_key_event(&mut state, &key_press(Key::Other("XF86Audio".into())));
         }
         assert_eq!(mgr.buffer(), "");
     }

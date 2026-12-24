@@ -1,19 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 /// Defines how keyword matching is performed against typed text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum MatchingMode {
     /// Exact match after a word boundary (space, punctuation, start of line).
+    #[default]
     Strict,
     /// Ends-with matching — triggers even mid-word.
     Loose,
-}
-
-impl Default for MatchingMode {
-    fn default() -> Self {
-        Self::Strict
-    }
 }
 
 #[cfg(test)]

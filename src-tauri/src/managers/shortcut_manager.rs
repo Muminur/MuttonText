@@ -66,9 +66,10 @@ impl ShortcutManager {
         // Basic validation - should contain at least one modifier and a key
         let parts: Vec<&str> = shortcut.split('+').collect();
         if parts.len() < 2 {
-            return Err(ShortcutError::InvalidFormat(
-                format!("Shortcut must contain at least one modifier and a key: {}", shortcut),
-            ));
+            return Err(ShortcutError::InvalidFormat(format!(
+                "Shortcut must contain at least one modifier and a key: {}",
+                shortcut
+            )));
         }
 
         // Check for valid modifiers
@@ -77,17 +78,19 @@ impl ShortcutManager {
 
         for part in parts.iter().take(parts.len() - 1) {
             if !valid_modifiers.contains(part) {
-                return Err(ShortcutError::InvalidFormat(
-                    format!("Invalid modifier '{}' in shortcut: {}", part, shortcut),
-                ));
+                return Err(ShortcutError::InvalidFormat(format!(
+                    "Invalid modifier '{}' in shortcut: {}",
+                    part, shortcut
+                )));
             }
         }
 
         // Key should not be empty
         if key.trim().is_empty() {
-            return Err(ShortcutError::InvalidFormat(
-                format!("Key cannot be empty in shortcut: {}", shortcut),
-            ));
+            return Err(ShortcutError::InvalidFormat(format!(
+                "Key cannot be empty in shortcut: {}",
+                shortcut
+            )));
         }
 
         Ok(())
@@ -180,8 +183,8 @@ impl Default for ShortcutManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
 
     #[test]
     fn test_new_manager_no_shortcuts() {
@@ -244,10 +247,7 @@ mod tests {
         let result = manager.register_picker_shortcut("Ctrl+Shift+Space");
 
         assert!(result.is_ok());
-        assert_eq!(
-            manager.get_registered_shortcut(),
-            Some("Ctrl+Shift+Space")
-        );
+        assert_eq!(manager.get_registered_shortcut(), Some("Ctrl+Shift+Space"));
     }
 
     #[test]
@@ -263,11 +263,10 @@ mod tests {
     fn test_register_replaces_existing() {
         let mut manager = ShortcutManager::new();
 
-        manager.register_picker_shortcut("Ctrl+Shift+Space").unwrap();
-        assert_eq!(
-            manager.get_registered_shortcut(),
-            Some("Ctrl+Shift+Space")
-        );
+        manager
+            .register_picker_shortcut("Ctrl+Shift+Space")
+            .unwrap();
+        assert_eq!(manager.get_registered_shortcut(), Some("Ctrl+Shift+Space"));
 
         manager.register_picker_shortcut("Alt+K").unwrap();
         assert_eq!(manager.get_registered_shortcut(), Some("Alt+K"));
@@ -277,7 +276,9 @@ mod tests {
     fn test_unregister_shortcut_success() {
         let mut manager = ShortcutManager::new();
 
-        manager.register_picker_shortcut("Ctrl+Shift+Space").unwrap();
+        manager
+            .register_picker_shortcut("Ctrl+Shift+Space")
+            .unwrap();
         let result = manager.unregister_picker_shortcut();
 
         assert!(result.is_ok());

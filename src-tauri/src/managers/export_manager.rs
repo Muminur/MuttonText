@@ -33,7 +33,10 @@ pub struct ExportManager;
 
 impl ExportManager {
     /// Export to native MuttonText JSON format.
-    pub fn export_muttontext_json(combos: &[Combo], groups: &[Group]) -> Result<String, ExportError> {
+    pub fn export_muttontext_json(
+        combos: &[Combo],
+        groups: &[Group],
+    ) -> Result<String, ExportError> {
         let file = MuttonTextFile {
             combos: combos.to_vec(),
             groups: groups.to_vec(),
@@ -58,7 +61,10 @@ impl ExportManager {
 
     /// Export to cheatsheet CSV format.
     /// Columns: Group,Keyword,Name,Description
-    pub fn export_cheatsheet_csv(combos: &[Combo], groups: &[Group]) -> Result<String, ExportError> {
+    pub fn export_cheatsheet_csv(
+        combos: &[Combo],
+        groups: &[Group],
+    ) -> Result<String, ExportError> {
         let mut out = String::from("Group,Keyword,Name,Description\n");
         for combo in combos {
             let group_name = groups
@@ -97,8 +103,12 @@ impl ExportManager {
 fn csv_escape(field: &str) -> String {
     // Prevent CSV injection - prefix dangerous characters with single quote
     let needs_injection_protection = if let Some(first_char) = field.chars().next() {
-        first_char == '=' || first_char == '+' || first_char == '-' ||
-        first_char == '@' || first_char == '\t' || first_char == '\r'
+        first_char == '='
+            || first_char == '+'
+            || first_char == '-'
+            || first_char == '@'
+            || first_char == '\t'
+            || first_char == '\r'
     } else {
         false
     };
@@ -157,7 +167,11 @@ mod tests {
 
         let group = Group::new("Test");
         let combo = test_combo("sig", "hello", "Sig", group.id);
-        let json = ExportManager::export_muttontext_json(&[combo.clone()], &[group.clone()]).unwrap();
+        let json = ExportManager::export_muttontext_json(
+            std::slice::from_ref(&combo),
+            std::slice::from_ref(&group),
+        )
+        .unwrap();
         let result = ImportManager::import_muttontext_json(&json).unwrap();
         assert_eq!(result.combos.len(), 1);
         assert_eq!(result.combos[0].keyword, "sig");
@@ -267,13 +281,16 @@ mod tests {
         let combos = [combo];
         let groups = [group];
 
-        let json = ExportManager::export_to_format(&combos, &groups, ExportFormat::MuttonTextJson).unwrap();
+        let json = ExportManager::export_to_format(&combos, &groups, ExportFormat::MuttonTextJson)
+            .unwrap();
         assert!(json.contains("combos"));
 
-        let csv = ExportManager::export_to_format(&combos, &groups, ExportFormat::TextExpanderCsv).unwrap();
+        let csv = ExportManager::export_to_format(&combos, &groups, ExportFormat::TextExpanderCsv)
+            .unwrap();
         assert!(csv.contains("Abbreviation"));
 
-        let cheat = ExportManager::export_to_format(&combos, &groups, ExportFormat::CheatsheetCsv).unwrap();
+        let cheat =
+            ExportManager::export_to_format(&combos, &groups, ExportFormat::CheatsheetCsv).unwrap();
         assert!(cheat.contains("Group,Keyword"));
     }
 

@@ -22,6 +22,12 @@ pub struct SearchCache {
     generation: u64,
 }
 
+impl Default for SearchCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SearchCache {
     pub fn new() -> Self {
         Self {
@@ -61,18 +67,14 @@ pub fn open_picker_window(app: AppHandle) -> Result<(), CommandError> {
     // Try to get existing picker window
     if let Some(window) = app.get_webview_window("picker") {
         // Window exists, show and focus it
-        window
-            .show()
-            .map_err(|e| CommandError {
-                code: "WINDOW_ERROR".to_string(),
-                message: format!("Failed to show picker window: {}", e),
-            })?;
-        window
-            .set_focus()
-            .map_err(|e| CommandError {
-                code: "WINDOW_ERROR".to_string(),
-                message: format!("Failed to focus picker window: {}", e),
-            })?;
+        window.show().map_err(|e| CommandError {
+            code: "WINDOW_ERROR".to_string(),
+            message: format!("Failed to show picker window: {}", e),
+        })?;
+        window.set_focus().map_err(|e| CommandError {
+            code: "WINDOW_ERROR".to_string(),
+            message: format!("Failed to focus picker window: {}", e),
+        })?;
     } else {
         // Create new picker window
         let _window = tauri::WebviewWindowBuilder::new(
@@ -100,12 +102,10 @@ pub fn open_picker_window(app: AppHandle) -> Result<(), CommandError> {
 #[tauri::command]
 pub fn close_picker_window(app: AppHandle) -> Result<(), CommandError> {
     if let Some(window) = app.get_webview_window("picker") {
-        window
-            .hide()
-            .map_err(|e| CommandError {
-                code: "WINDOW_ERROR".to_string(),
-                message: format!("Failed to hide picker window: {}", e),
-            })?;
+        window.hide().map_err(|e| CommandError {
+            code: "WINDOW_ERROR".to_string(),
+            message: format!("Failed to hide picker window: {}", e),
+        })?;
     }
     // If window doesn't exist, that's fine - nothing to close
     Ok(())
@@ -130,27 +130,25 @@ pub struct ComboSearchResult {
 ///
 /// Returns maximum 50 results.
 #[tauri::command]
-pub fn search_combos(state: State<AppState>, query: String) -> Result<Vec<ComboSearchResult>, CommandError> {
+pub fn search_combos(
+    state: State<AppState>,
+    query: String,
+) -> Result<Vec<ComboSearchResult>, CommandError> {
     if query.trim().is_empty() {
         return Ok(Vec::new());
     }
 
-    let manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
 
     let combos = manager.get_all_combos();
     let groups = manager.get_all_groups();
 
     // Create a map of group IDs to group names
-    let group_map: std::collections::HashMap<Uuid, String> = groups
-        .into_iter()
-        .map(|g| (g.id, g.name))
-        .collect();
+    let group_map: std::collections::HashMap<Uuid, String> =
+        groups.into_iter().map(|g| (g.id, g.name)).collect();
 
     let query_lower = query.to_lowercase();
 
@@ -186,15 +184,12 @@ pub fn search_combos(state: State<AppState>, query: String) -> Result<Vec<ComboS
                 .cloned()
                 .unwrap_or_else(|| "Unknown".to_string());
 
-            Some((score, ComboSearchResult {
-                combo,
-                group_name,
-            }))
+            Some((score, ComboSearchResult { combo, group_name }))
         })
         .collect();
 
     // Sort by score (descending)
-    scored_results.sort_by(|a, b| b.0.cmp(&a.0));
+    scored_results.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
 
     // Take top 50 results
     let results: Vec<ComboSearchResult> = scored_results
@@ -239,8 +234,10 @@ mod tests {
 
     #[test]
     fn test_picker_commands_module_compiles() {
-        // Basic compilation test
-        assert!(true);
+        let cache = SearchCache::default();
+        assert!(cache.last_query.is_empty());
+        assert!(cache.last_results.is_empty());
+        assert_eq!(cache.generation, 0);
     }
 
     // ── MT-1109: SearchCache tests ───────────────────────────────

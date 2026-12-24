@@ -43,7 +43,10 @@ impl ComboLibrary {
 
     /// Returns all combos belonging to the given group.
     pub fn get_combos_by_group(&self, group_id: Uuid) -> Vec<&Combo> {
-        self.combos.iter().filter(|c| c.group_id == group_id).collect()
+        self.combos
+            .iter()
+            .filter(|c| c.group_id == group_id)
+            .collect()
     }
 
     /// Finds the first combo whose keyword matches exactly (case-sensitive).

@@ -12,6 +12,8 @@ fn lock_mutex<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+type KeyCallback = Box<dyn Fn(KeyEvent) + Send + Sync>;
+
 // ---------------------------------------------------------------------------
 // MockKeyboardHook
 // ---------------------------------------------------------------------------
@@ -19,7 +21,7 @@ fn lock_mutex<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// A keyboard hook that records calls and lets tests inject events.
 pub struct MockKeyboardHook {
     running: Arc<AtomicBool>,
-    callback: Arc<Mutex<Option<Box<dyn Fn(KeyEvent) + Send + Sync>>>>,
+    callback: Arc<Mutex<Option<KeyCallback>>>,
 }
 
 impl MockKeyboardHook {

@@ -16,7 +16,9 @@ use std::time::Duration;
 /// Generates a vector of random-length keywords for realistic testing.
 fn generate_keywords(count: usize) -> Vec<String> {
     let mut keywords = Vec::with_capacity(count);
-    let prefixes = ["kw", "exp", "snip", "text", "auto", "sig", "addr", "tel", "email", "url"];
+    let prefixes = [
+        "kw", "exp", "snip", "text", "auto", "sig", "addr", "tel", "email", "url",
+    ];
     let suffixes = ["", "x", "2", "v2", "new", "old", "temp", "draft", "final"];
 
     for i in 0..count {
@@ -34,11 +36,7 @@ fn generate_keywords(count: usize) -> Vec<String> {
 }
 
 /// Creates test combos with the specified matching mode and case sensitivity.
-fn create_combos(
-    count: usize,
-    mode: MatchingMode,
-    case_sensitive: bool,
-) -> Vec<Combo> {
+fn create_combos(count: usize, mode: MatchingMode, case_sensitive: bool) -> Vec<Combo> {
     let keywords = generate_keywords(count);
     let mut combos = Vec::with_capacity(count);
 
@@ -78,29 +76,21 @@ fn bench_library_sizes(c: &mut Criterion) {
         let last_strict_keyword = format!("kw{:04}", strict_count - 1);
         let buffer = format!("hello {}", last_strict_keyword);
 
-        group.bench_with_input(
-            BenchmarkId::new("match_found", size),
-            size,
-            |b, _| {
-                b.iter(|| {
-                    let result = engine.find_match(black_box(&buffer), None);
-                    black_box(result);
-                });
-            },
-        );
+        group.bench_with_input(BenchmarkId::new("match_found", size), size, |b, _| {
+            b.iter(|| {
+                let result = engine.find_match(black_box(&buffer), None);
+                black_box(result);
+            });
+        });
 
         // Test buffer that doesn't match anything
         let no_match_buffer = "hello world xyz123 nomatch";
-        group.bench_with_input(
-            BenchmarkId::new("no_match", size),
-            size,
-            |b, _| {
-                b.iter(|| {
-                    let result = engine.find_match(black_box(no_match_buffer), None);
-                    black_box(result);
-                });
-            },
-        );
+        group.bench_with_input(BenchmarkId::new("no_match", size), size, |b, _| {
+            b.iter(|| {
+                let result = engine.find_match(black_box(no_match_buffer), None);
+                black_box(result);
+            });
+        });
     }
 
     group.finish();
@@ -331,17 +321,13 @@ fn bench_engine_loading(c: &mut Criterion) {
     for size in [100, 1000, 5000].iter() {
         let combos = create_combos(*size, MatchingMode::Strict, false);
 
-        group.bench_with_input(
-            BenchmarkId::new("load_combos", size),
-            size,
-            |b, _| {
-                b.iter(|| {
-                    let mut engine = MatcherEngine::new();
-                    engine.load_combos(black_box(&combos));
-                    black_box(engine);
-                });
-            },
-        );
+        group.bench_with_input(BenchmarkId::new("load_combos", size), size, |b, _| {
+            b.iter(|| {
+                let mut engine = MatcherEngine::new();
+                engine.load_combos(black_box(&combos));
+                black_box(engine);
+            });
+        });
     }
 
     group.finish();

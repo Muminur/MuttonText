@@ -33,7 +33,6 @@ mod tests {
     #[test]
     fn test_bug_fixes_module_loads() {
         // This module is primarily documentation. Its fixes are applied
-        // in the respective source files.
-        assert!(true);
+        // in the respective source files, so there is nothing to assert here.
     }
 }

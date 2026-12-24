@@ -16,13 +16,10 @@ fn parse_uuid(field: &str, value: &str) -> Result<Uuid, CommandError> {
 /// Returns all groups.
 #[tauri::command]
 pub fn get_all_groups(state: State<AppState>) -> Result<Vec<Group>, CommandError> {
-    let manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     Ok(manager.get_all_groups())
 }
 
@@ -30,13 +27,10 @@ pub fn get_all_groups(state: State<AppState>) -> Result<Vec<Group>, CommandError
 #[tauri::command]
 pub fn get_group(state: State<AppState>, id: String) -> Result<Option<Group>, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     Ok(manager.get_group(uuid))
 }
 
@@ -47,13 +41,10 @@ pub fn create_group(
     name: String,
     description: String,
 ) -> Result<Group, CommandError> {
-    let mut manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     manager
         .create_group(name, description)
         .map_err(CommandError::from)
@@ -68,13 +59,10 @@ pub fn update_group(
     description: Option<String>,
 ) -> Result<Group, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let mut manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     manager
         .update_group(uuid, name, description)
         .map_err(CommandError::from)
@@ -84,13 +72,10 @@ pub fn update_group(
 #[tauri::command]
 pub fn delete_group(state: State<AppState>, id: String) -> Result<(), CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let mut manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     manager.delete_group(uuid).map_err(CommandError::from)
 }
 
@@ -98,13 +83,10 @@ pub fn delete_group(state: State<AppState>, id: String) -> Result<(), CommandErr
 #[tauri::command]
 pub fn toggle_group(state: State<AppState>, id: String) -> Result<bool, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let mut manager = state
-        .combo_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire combo manager lock".to_string(),
-        })?;
+    let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire combo manager lock".to_string(),
+    })?;
     manager.toggle_group(uuid).map_err(CommandError::from)
 }
 

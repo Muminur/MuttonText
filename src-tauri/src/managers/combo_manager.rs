@@ -90,6 +90,7 @@ impl ComboManager {
     }
 
     /// Updates an existing combo. Only provided fields are changed.
+    #[allow(clippy::too_many_arguments)] // one optional argument per updatable field; callers rely on it
     pub fn update_combo(
         &mut self,
         id: Uuid,
@@ -274,7 +275,11 @@ impl ComboManager {
     /// The default group itself cannot be deleted.
     pub fn delete_group(&mut self, id: Uuid) -> Result<(), ComboManagerError> {
         // Prevent deleting default group
-        let group = self.library.groups.iter().find(|g| g.id == id)
+        let group = self
+            .library
+            .groups
+            .iter()
+            .find(|g| g.id == id)
             .ok_or(ComboManagerError::GroupNotFound(id))?;
         if group.name == "Default" {
             return Err(ComboManagerError::ValidationMessage(
@@ -327,9 +332,11 @@ impl ComboManager {
     /// Returns true if the keyword is unique (no duplicates found).
     /// `exclude_id` allows excluding a specific combo (for update operations).
     pub fn check_keyword_uniqueness(&self, keyword: &str, exclude_id: Option<Uuid>) -> bool {
-        !self.library.combos.iter().any(|c| {
-            c.keyword == keyword && exclude_id.map_or(true, |id| c.id != id)
-        })
+        !self
+            .library
+            .combos
+            .iter()
+            .any(|c| c.keyword == keyword && exclude_id != Some(c.id))
     }
 
     /// Ensures a "Default" group exists. Creates one if none exists.
@@ -679,7 +686,11 @@ mod tests {
         let g2 = mgr.ensure_default_group().unwrap();
         assert_eq!(g1.id, g2.id);
         // Should still have exactly one "Default" group
-        let default_count = mgr.get_all_groups().iter().filter(|g| g.name == "Default").count();
+        let default_count = mgr
+            .get_all_groups()
+            .iter()
+            .filter(|g| g.name == "Default")
+            .count();
         assert_eq!(default_count, 1);
     }
 

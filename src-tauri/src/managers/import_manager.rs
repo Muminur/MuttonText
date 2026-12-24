@@ -236,7 +236,9 @@ impl ImportManager {
     ) -> Result<ImportResult, ImportError> {
         let mut lines = content.lines();
         // Skip header
-        let header = lines.next().ok_or(ImportError::InvalidCsv("Empty CSV".to_string()))?;
+        let header = lines
+            .next()
+            .ok_or(ImportError::InvalidCsv("Empty CSV".to_string()))?;
         let _ = header; // consume header
 
         let mut groups: Vec<Group> = Vec::new();
@@ -323,7 +325,9 @@ impl ImportManager {
         conflict: ConflictResolution,
     ) -> Result<ImportResult, ImportError> {
         let mut lines = content.lines();
-        let _header = lines.next().ok_or(ImportError::InvalidCsv("Empty CSV".to_string()))?;
+        let _header = lines
+            .next()
+            .ok_or(ImportError::InvalidCsv("Empty CSV".to_string()))?;
 
         let mut combos: Vec<Combo> = Vec::new();
         let mut errors: Vec<String> = Vec::new();
@@ -475,7 +479,8 @@ mod tests {
 
     #[test]
     fn test_detect_beeftext_json() {
-        let content = r#"{"combos":[{"keyword":"sig","snippet":"hello"}],"groups":[{"name":"G1"}]}"#;
+        let content =
+            r#"{"combos":[{"keyword":"sig","snippet":"hello"}],"groups":[{"name":"G1"}]}"#;
         let fmt = ImportManager::detect_format(content).unwrap();
         assert_eq!(fmt, ImportFormat::BeeftextJson);
     }
@@ -530,7 +535,8 @@ mod tests {
             ],
             "groups": [{"name":"Email"}]
         }"#;
-        let result = ImportManager::import_beeftext_json(content, ConflictResolution::Skip).unwrap();
+        let result =
+            ImportManager::import_beeftext_json(content, ConflictResolution::Skip).unwrap();
         assert_eq!(result.imported_count, 2);
         assert_eq!(result.skipped_count, 0);
         assert_eq!(result.groups.len(), 1);
@@ -541,7 +547,8 @@ mod tests {
     #[test]
     fn test_import_beeftext_json_missing_keyword() {
         let content = r#"{"combos":[{"name":"Bad","snippet":"text"}],"groups":[]}"#;
-        let result = ImportManager::import_beeftext_json(content, ConflictResolution::Skip).unwrap();
+        let result =
+            ImportManager::import_beeftext_json(content, ConflictResolution::Skip).unwrap();
         assert_eq!(result.imported_count, 0);
         assert_eq!(result.skipped_count, 1);
         assert!(!result.errors.is_empty());
@@ -738,7 +745,8 @@ mod tests {
     #[test]
     fn test_import_beeftext_csv_conflict_overwrite() {
         let content = "Name,Keyword,Snippet,MatchingMode,Group\nSig,sig,hello,strict,G1";
-        let result = ImportManager::import_beeftext_csv(content, ConflictResolution::Overwrite).unwrap();
+        let result =
+            ImportManager::import_beeftext_csv(content, ConflictResolution::Overwrite).unwrap();
         assert_eq!(result.imported_count, 1);
         assert_eq!(result.combos[0].keyword, "sig"); // not renamed
     }

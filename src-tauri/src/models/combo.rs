@@ -242,10 +242,7 @@ mod tests {
 
     #[test]
     fn test_validate_two_char_keyword() {
-        let combo = ComboBuilder::new()
-            .keyword("ab")
-            .snippet("text")
-            .build();
+        let combo = ComboBuilder::new().keyword("ab").snippet("text").build();
         assert!(combo.is_ok());
     }
 

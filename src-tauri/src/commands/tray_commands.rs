@@ -23,10 +23,7 @@ pub fn get_tray_state(state: State<'_, TrayMgrState>) -> Result<TrayState, Comma
 }
 
 #[tauri::command]
-pub fn set_tray_enabled(
-    enabled: bool,
-    state: State<'_, TrayMgrState>,
-) -> Result<(), CommandError> {
+pub fn set_tray_enabled(enabled: bool, state: State<'_, TrayMgrState>) -> Result<(), CommandError> {
     let mut mgr = state.tray_manager.lock().map_err(|e| CommandError {
         code: "LOCK_ERROR".to_string(),
         message: format!("Failed to acquire tray lock: {e}"),

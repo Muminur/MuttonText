@@ -5,13 +5,13 @@
 //! insertion -> usage tracking.
 
 use chrono::Utc;
-use uuid::Uuid;
 use thiserror::Error;
+use uuid::Uuid;
 
-use crate::models::{Combo, Preferences};
 use crate::managers::clipboard_manager::{ClipboardManager, ClipboardProvider};
 use crate::managers::matching::{MatchResult, MatcherEngine};
 use crate::managers::substitution::{SubstitutionEngine, SubstitutionError};
+use crate::models::{Combo, Preferences};
 
 /// Errors arising from the expansion pipeline.
 #[derive(Debug, Error)]
@@ -110,11 +110,7 @@ impl ExpansionPipeline {
     /// This is the pure matching step without performing substitution.
     /// Returns `Some(MatchResult)` if a combo keyword is detected at the end
     /// of the buffer.
-    pub fn process_buffer(
-        &self,
-        buffer: &str,
-        current_app: Option<&str>,
-    ) -> Option<MatchResult> {
+    pub fn process_buffer(&self, buffer: &str, current_app: Option<&str>) -> Option<MatchResult> {
         self.matcher.find_match(buffer, current_app)
     }
 
@@ -173,10 +169,8 @@ impl ExpansionPipeline {
             match_result.snippet.len()
         );
 
-        self.substitution.substitute_via_keystrokes(
-            match_result.keyword_len,
-            &match_result.snippet,
-        )?;
+        self.substitution
+            .substitute_via_keystrokes(match_result.keyword_len, &match_result.snippet)?;
 
         if self.play_sound {
             play_expansion_sound();
@@ -206,10 +200,8 @@ impl ExpansionPipeline {
             match_result.snippet.len()
         );
 
-        self.substitution.substitute_via_xdotool(
-            match_result.keyword_len,
-            &match_result.snippet,
-        )?;
+        self.substitution
+            .substitute_via_xdotool(match_result.keyword_len, &match_result.snippet)?;
 
         if self.play_sound {
             play_expansion_sound();
@@ -261,8 +253,8 @@ fn play_expansion_sound() {
 
 #[cfg(feature = "sound")]
 fn play_beep() -> Result<(), Box<dyn std::error::Error>> {
-    use rodio::{OutputStream, Sink};
     use rodio::source::{SineWave, Source};
+    use rodio::{OutputStream, Sink};
     use std::time::Duration;
 
     // Create output stream and sink
@@ -346,10 +338,16 @@ mod tests {
     fn test_process_buffer_excluded_app() {
         let mut pipeline = ExpansionPipeline::with_defaults();
         pipeline.load_combos(&[make_combo("sig", "Best regards")]);
-        pipeline.matcher_mut().set_excluded_apps(vec!["1password".into()]);
+        pipeline
+            .matcher_mut()
+            .set_excluded_apps(vec!["1password".into()]);
 
-        assert!(pipeline.process_buffer("hello sig", Some("1Password")).is_none());
-        assert!(pipeline.process_buffer("hello sig", Some("notepad")).is_some());
+        assert!(pipeline
+            .process_buffer("hello sig", Some("1Password"))
+            .is_none());
+        assert!(pipeline
+            .process_buffer("hello sig", Some("notepad"))
+            .is_some());
     }
 
     #[test]
@@ -385,8 +383,10 @@ mod tests {
         let mut pipeline = ExpansionPipeline::with_defaults();
         pipeline.load_combos(&[make_combo("sig", "Best regards")]);
 
-        let mut prefs = Preferences::default();
-        prefs.enabled = false;
+        let prefs = Preferences {
+            enabled: false,
+            ..Default::default()
+        };
         pipeline.apply_preferences(&prefs);
 
         assert!(pipeline.matcher().is_paused());
@@ -410,18 +410,24 @@ mod tests {
         let mut pipeline = ExpansionPipeline::with_defaults();
         pipeline.load_combos(&[make_combo("sig", "Best regards")]);
 
-        let mut prefs = Preferences::default();
-        prefs.excluded_apps = vec!["keepass".to_string()];
+        let prefs = Preferences {
+            excluded_apps: vec!["keepass".to_string()],
+            ..Default::default()
+        };
         pipeline.apply_preferences(&prefs);
 
-        assert!(pipeline.process_buffer("hello sig", Some("KeePass")).is_none());
+        assert!(pipeline
+            .process_buffer("hello sig", Some("KeePass"))
+            .is_none());
     }
 
     #[test]
     fn test_apply_preferences_sound() {
         let mut pipeline = ExpansionPipeline::with_defaults();
-        let mut prefs = Preferences::default();
-        prefs.play_sound = true;
+        let prefs = Preferences {
+            play_sound: true,
+            ..Default::default()
+        };
         pipeline.apply_preferences(&prefs);
         // Just verify it doesn't panic
     }
@@ -501,10 +507,24 @@ mod tests {
         pipeline.load_combos(&[combo]);
 
         // Simulate typing "hello sig"
-        let buffers = ["h", "he", "hel", "hell", "hello", "hello ", "hello s", "hello si", "hello sig"];
+        let buffers = [
+            "h",
+            "he",
+            "hel",
+            "hell",
+            "hello",
+            "hello ",
+            "hello s",
+            "hello si",
+            "hello sig",
+        ];
 
         for &buf in &buffers[..buffers.len() - 1] {
-            assert!(pipeline.process_buffer(buf, None).is_none(), "Should not match on '{}'", buf);
+            assert!(
+                pipeline.process_buffer(buf, None).is_none(),
+                "Should not match on '{}'",
+                buf
+            );
         }
 
         let result = pipeline.process_buffer("hello sig", None);

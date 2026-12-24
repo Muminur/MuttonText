@@ -2,12 +2,12 @@
 
 pub mod memory;
 
-pub use memory::{PooledBuffer, clear_caches};
+pub use memory::{clear_caches, PooledBuffer};
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn test_utils_module_loads() {
-        assert!(true);
+        let _clear: fn() = super::clear_caches;
     }
 }

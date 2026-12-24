@@ -188,10 +188,8 @@ impl Default for WindowInfo {
 pub trait KeyboardHook: Send + Sync {
     /// Start listening for keyboard events. The callback is invoked on every
     /// key press/release.
-    fn start(
-        &mut self,
-        callback: Box<dyn Fn(KeyEvent) + Send + Sync>,
-    ) -> Result<(), PlatformError>;
+    fn start(&mut self, callback: Box<dyn Fn(KeyEvent) + Send + Sync>)
+        -> Result<(), PlatformError>;
 
     /// Stop the keyboard hook.
     fn stop(&mut self) -> Result<(), PlatformError>;
@@ -231,7 +229,10 @@ mod tests {
 
     #[test]
     fn test_modifiers_any() {
-        let m = Modifiers { ctrl: true, ..Default::default() };
+        let m = Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
         assert!(!m.is_empty());
         assert!(m.any());
     }
@@ -256,7 +257,10 @@ mod tests {
 
     #[test]
     fn test_key_event_not_printable_with_ctrl() {
-        let mods = Modifiers { ctrl: true, ..Default::default() };
+        let mods = Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
         let ev = KeyEvent::new(Key::Char('c'), KeyEventType::Press, mods);
         assert_eq!(ev.printable_char(), None);
     }

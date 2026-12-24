@@ -5,7 +5,9 @@ use std::sync::Mutex;
 use crate::commands::error::CommandError;
 use crate::managers::backup_manager::{BackupInfo, BackupManager};
 use crate::managers::export_manager::{ExportFormat, ExportManager};
-use crate::managers::import_manager::{ConflictResolution, ImportFormat, ImportManager, ImportPreview, ImportResult};
+use crate::managers::import_manager::{
+    ConflictResolution, ImportFormat, ImportManager, ImportPreview, ImportResult,
+};
 use crate::managers::update_manager::{UpdateManager, VersionInfo};
 
 /// State for backup manager, managed by Tauri.
@@ -99,12 +101,8 @@ pub fn import_combos(
     };
 
     match fmt {
-        ImportFormat::BeeftextJson => {
-            Ok(ImportManager::import_beeftext_json(&content, conflict)?)
-        }
-        ImportFormat::BeeftextCsv => {
-            Ok(ImportManager::import_beeftext_csv(&content, conflict)?)
-        }
+        ImportFormat::BeeftextJson => Ok(ImportManager::import_beeftext_json(&content, conflict)?),
+        ImportFormat::BeeftextCsv => Ok(ImportManager::import_beeftext_csv(&content, conflict)?),
         ImportFormat::TextExpanderCsv => {
             Ok(ImportManager::import_textexpander_csv(&content, conflict)?)
         }
@@ -157,10 +155,13 @@ pub fn create_backup(
     let groups = combo_mgr.get_all_groups();
     let prefs = serde_json::json!({});
 
-    let backup_mgr = backup_state.backup_manager.lock().map_err(|_| CommandError {
-        code: "INTERNAL_ERROR".to_string(),
-        message: "Lock poisoned".to_string(),
-    })?;
+    let backup_mgr = backup_state
+        .backup_manager
+        .lock()
+        .map_err(|_| CommandError {
+            code: "INTERNAL_ERROR".to_string(),
+            message: "Lock poisoned".to_string(),
+        })?;
     Ok(backup_mgr.create_backup(&combos, &groups, &prefs)?)
 }
 
@@ -170,10 +171,13 @@ pub fn restore_backup(
     backup_state: tauri::State<'_, BackupState>,
     backup_id: String,
 ) -> Result<serde_json::Value, CommandError> {
-    let backup_mgr = backup_state.backup_manager.lock().map_err(|_| CommandError {
-        code: "INTERNAL_ERROR".to_string(),
-        message: "Lock poisoned".to_string(),
-    })?;
+    let backup_mgr = backup_state
+        .backup_manager
+        .lock()
+        .map_err(|_| CommandError {
+            code: "INTERNAL_ERROR".to_string(),
+            message: "Lock poisoned".to_string(),
+        })?;
     let data = backup_mgr.restore_backup(&backup_id)?;
     serde_json::to_value(&data).map_err(|e| CommandError {
         code: "SERIALIZATION_ERROR".to_string(),
@@ -186,10 +190,13 @@ pub fn restore_backup(
 pub fn list_backups(
     backup_state: tauri::State<'_, BackupState>,
 ) -> Result<Vec<BackupInfo>, CommandError> {
-    let backup_mgr = backup_state.backup_manager.lock().map_err(|_| CommandError {
-        code: "INTERNAL_ERROR".to_string(),
-        message: "Lock poisoned".to_string(),
-    })?;
+    let backup_mgr = backup_state
+        .backup_manager
+        .lock()
+        .map_err(|_| CommandError {
+            code: "INTERNAL_ERROR".to_string(),
+            message: "Lock poisoned".to_string(),
+        })?;
     Ok(backup_mgr.list_backups()?)
 }
 
@@ -199,10 +206,13 @@ pub fn delete_backup(
     backup_state: tauri::State<'_, BackupState>,
     backup_id: String,
 ) -> Result<(), CommandError> {
-    let backup_mgr = backup_state.backup_manager.lock().map_err(|_| CommandError {
-        code: "INTERNAL_ERROR".to_string(),
-        message: "Lock poisoned".to_string(),
-    })?;
+    let backup_mgr = backup_state
+        .backup_manager
+        .lock()
+        .map_err(|_| CommandError {
+            code: "INTERNAL_ERROR".to_string(),
+            message: "Lock poisoned".to_string(),
+        })?;
     Ok(backup_mgr.delete_backup(&backup_id)?)
 }
 
@@ -212,10 +222,13 @@ pub fn check_for_updates(
     update_state: tauri::State<'_, UpdateState>,
     latest: VersionInfo,
 ) -> Result<bool, CommandError> {
-    let mgr = update_state.update_manager.lock().map_err(|_| CommandError {
-        code: "INTERNAL_ERROR".to_string(),
-        message: "Lock poisoned".to_string(),
-    })?;
+    let mgr = update_state
+        .update_manager
+        .lock()
+        .map_err(|_| CommandError {
+            code: "INTERNAL_ERROR".to_string(),
+            message: "Lock poisoned".to_string(),
+        })?;
     Ok(mgr.check_update_available(&latest))
 }
 
@@ -225,10 +238,13 @@ pub fn skip_update_version(
     update_state: tauri::State<'_, UpdateState>,
     version: String,
 ) -> Result<(), CommandError> {
-    let mut mgr = update_state.update_manager.lock().map_err(|_| CommandError {
-        code: "INTERNAL_ERROR".to_string(),
-        message: "Lock poisoned".to_string(),
-    })?;
+    let mut mgr = update_state
+        .update_manager
+        .lock()
+        .map_err(|_| CommandError {
+            code: "INTERNAL_ERROR".to_string(),
+            message: "Lock poisoned".to_string(),
+        })?;
     mgr.skip_version(&version);
     Ok(())
 }
@@ -241,10 +257,22 @@ mod tests {
 
     #[test]
     fn test_parse_import_format_valid() {
-        assert_eq!(parse_import_format("beeftextJson").unwrap(), ImportFormat::BeeftextJson);
-        assert_eq!(parse_import_format("beeftextCsv").unwrap(), ImportFormat::BeeftextCsv);
-        assert_eq!(parse_import_format("textExpanderCsv").unwrap(), ImportFormat::TextExpanderCsv);
-        assert_eq!(parse_import_format("muttonTextJson").unwrap(), ImportFormat::MuttonTextJson);
+        assert_eq!(
+            parse_import_format("beeftextJson").unwrap(),
+            ImportFormat::BeeftextJson
+        );
+        assert_eq!(
+            parse_import_format("beeftextCsv").unwrap(),
+            ImportFormat::BeeftextCsv
+        );
+        assert_eq!(
+            parse_import_format("textExpanderCsv").unwrap(),
+            ImportFormat::TextExpanderCsv
+        );
+        assert_eq!(
+            parse_import_format("muttonTextJson").unwrap(),
+            ImportFormat::MuttonTextJson
+        );
     }
 
     #[test]
@@ -254,9 +282,18 @@ mod tests {
 
     #[test]
     fn test_parse_conflict_resolution_valid() {
-        assert_eq!(parse_conflict_resolution("skip").unwrap(), ConflictResolution::Skip);
-        assert_eq!(parse_conflict_resolution("overwrite").unwrap(), ConflictResolution::Overwrite);
-        assert_eq!(parse_conflict_resolution("rename").unwrap(), ConflictResolution::Rename);
+        assert_eq!(
+            parse_conflict_resolution("skip").unwrap(),
+            ConflictResolution::Skip
+        );
+        assert_eq!(
+            parse_conflict_resolution("overwrite").unwrap(),
+            ConflictResolution::Overwrite
+        );
+        assert_eq!(
+            parse_conflict_resolution("rename").unwrap(),
+            ConflictResolution::Rename
+        );
     }
 
     #[test]
@@ -266,9 +303,18 @@ mod tests {
 
     #[test]
     fn test_parse_export_format_valid() {
-        assert_eq!(parse_export_format("muttonTextJson").unwrap(), ExportFormat::MuttonTextJson);
-        assert_eq!(parse_export_format("textExpanderCsv").unwrap(), ExportFormat::TextExpanderCsv);
-        assert_eq!(parse_export_format("cheatsheetCsv").unwrap(), ExportFormat::CheatsheetCsv);
+        assert_eq!(
+            parse_export_format("muttonTextJson").unwrap(),
+            ExportFormat::MuttonTextJson
+        );
+        assert_eq!(
+            parse_export_format("textExpanderCsv").unwrap(),
+            ExportFormat::TextExpanderCsv
+        );
+        assert_eq!(
+            parse_export_format("cheatsheetCsv").unwrap(),
+            ExportFormat::CheatsheetCsv
+        );
     }
 
     #[test]
@@ -312,7 +358,8 @@ mod tests {
 
     #[test]
     fn test_import_error_to_command_error() {
-        let err: CommandError = crate::managers::import_manager::ImportError::UnrecognizedFormat.into();
+        let err: CommandError =
+            crate::managers::import_manager::ImportError::UnrecognizedFormat.into();
         assert_eq!(err.code, "IMPORT_ERROR");
     }
 
@@ -347,13 +394,9 @@ mod tests {
     #[test]
     fn test_import_combos_auto_detect() {
         let content = r#"{"combos":[{"keyword":"sig","snippet":"hello"}],"groups":[]}"#;
-        let result = import_combos(
-            content.to_string(),
-            "auto".to_string(),
-            "skip".to_string(),
-        )
-        .unwrap();
-        assert!(result.imported_count >= 0);
+        let result =
+            import_combos(content.to_string(), "auto".to_string(), "skip".to_string()).unwrap();
+        assert_eq!(result.imported_count, 1);
     }
 
     #[test]

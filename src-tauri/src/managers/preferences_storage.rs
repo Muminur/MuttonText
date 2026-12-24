@@ -7,7 +7,6 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
 
-use fs2::FileExt;
 use serde_json::Value;
 use tracing;
 
@@ -44,8 +43,7 @@ impl PreferencesStorage {
         }
 
         let file = File::open(&self.path)?;
-        file.lock_shared()
-            .map_err(|_| StorageError::FileLocked)?;
+        fs2::FileExt::lock_shared(&file).map_err(|_| StorageError::FileLocked)?;
 
         let content = fs::read_to_string(&self.path)?;
         drop(file);
@@ -62,8 +60,7 @@ impl PreferencesStorage {
                 to = CURRENT_SCHEMA_VERSION,
                 "Migrating preferences schema"
             );
-            json_value =
-                migrate_preferences(json_value, on_disk_version, CURRENT_SCHEMA_VERSION)?;
+            json_value = migrate_preferences(json_value, on_disk_version, CURRENT_SCHEMA_VERSION)?;
         }
 
         let prefs: Preferences = serde_json::from_value(json_value)?;
@@ -90,11 +87,7 @@ impl PreferencesStorage {
 }
 
 /// Migrates a preferences JSON value from one schema version to another.
-pub fn migrate_preferences(
-    mut value: Value,
-    from: u32,
-    to: u32,
-) -> Result<Value, StorageError> {
+pub fn migrate_preferences(mut value: Value, from: u32, to: u32) -> Result<Value, StorageError> {
     let mut current = from;
     while current < to {
         value = migrate_preferences_step(value, current)?;
@@ -105,13 +98,12 @@ pub fn migrate_preferences(
 
 /// Performs a single preferences migration step.
 fn migrate_preferences_step(_value: Value, version: u32) -> Result<Value, StorageError> {
-    match version {
-        // Future migrations go here.
-        _ => Err(StorageError::MigrationFailed(format!(
-            "No preferences migration from version {version} to {}",
-            version + 1
-        ))),
-    }
+    // No migrations exist yet. When one is added, match on `version` here, e.g.:
+    // 1 => migrate_v1_to_v2(value),
+    Err(StorageError::MigrationFailed(format!(
+        "No preferences migration from version {version} to {}",
+        version + 1
+    )))
 }
 
 /// Writes data to a file atomically (same implementation as combo_storage).
@@ -124,8 +116,7 @@ fn atomic_write(path: &std::path::Path, data: &[u8]) -> Result<(), StorageError>
 
     {
         let file = File::create(&tmp_path)?;
-        file.lock_exclusive()
-            .map_err(|_| StorageError::FileLocked)?;
+        fs2::FileExt::lock_exclusive(&file).map_err(|_| StorageError::FileLocked)?;
 
         let mut writer = std::io::BufWriter::new(&file);
         writer.write_all(data)?;
@@ -210,10 +201,12 @@ mod tests {
         let path = tmp.path().join("preferences.json");
         let storage = PreferencesStorage::new(path);
 
-        let mut prefs = Preferences::default();
-        prefs.play_sound = true;
-        prefs.max_backups = 42;
-        prefs.excluded_apps = vec!["keepass".to_string()];
+        let prefs = Preferences {
+            play_sound: true,
+            max_backups: 42,
+            excluded_apps: vec!["keepass".to_string()],
+            ..Default::default()
+        };
 
         storage.save(&prefs).expect("save");
         let loaded = storage.load().expect("load");

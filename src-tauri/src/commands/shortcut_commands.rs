@@ -1,9 +1,9 @@
 //! Tauri IPC commands for global shortcut management.
 
-use tauri::State;
 use std::sync::Mutex;
+use tauri::State;
 
-use crate::managers::shortcut_manager::{ShortcutManager, ShortcutError};
+use crate::managers::shortcut_manager::{ShortcutError, ShortcutManager};
 
 use super::error::CommandError;
 
@@ -35,13 +35,10 @@ pub fn register_picker_shortcut(
     state: State<ShortcutState>,
     shortcut: String,
 ) -> Result<(), CommandError> {
-    let mut manager = state
-        .shortcut_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire shortcut manager lock".to_string(),
-        })?;
+    let mut manager = state.shortcut_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire shortcut manager lock".to_string(),
+    })?;
 
     manager
         .register_picker_shortcut(&shortcut)
@@ -51,13 +48,10 @@ pub fn register_picker_shortcut(
 /// Unregisters the current picker shortcut.
 #[tauri::command]
 pub fn unregister_picker_shortcut(state: State<ShortcutState>) -> Result<(), CommandError> {
-    let mut manager = state
-        .shortcut_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire shortcut manager lock".to_string(),
-        })?;
+    let mut manager = state.shortcut_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire shortcut manager lock".to_string(),
+    })?;
 
     manager
         .unregister_picker_shortcut()
@@ -67,13 +61,10 @@ pub fn unregister_picker_shortcut(state: State<ShortcutState>) -> Result<(), Com
 /// Gets the currently registered shortcut.
 #[tauri::command]
 pub fn get_picker_shortcut(state: State<ShortcutState>) -> Result<Option<String>, CommandError> {
-    let manager = state
-        .shortcut_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire shortcut manager lock".to_string(),
-        })?;
+    let manager = state.shortcut_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire shortcut manager lock".to_string(),
+    })?;
 
     Ok(manager.get_registered_shortcut().map(String::from))
 }
@@ -90,13 +81,10 @@ pub fn set_shortcut_enabled(
     state: State<ShortcutState>,
     enabled: bool,
 ) -> Result<(), CommandError> {
-    let mut manager = state
-        .shortcut_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire shortcut manager lock".to_string(),
-        })?;
+    let mut manager = state.shortcut_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire shortcut manager lock".to_string(),
+    })?;
 
     manager.set_enabled(enabled);
     Ok(())
@@ -105,13 +93,10 @@ pub fn set_shortcut_enabled(
 /// Checks if the shortcut manager is enabled.
 #[tauri::command]
 pub fn is_shortcut_enabled(state: State<ShortcutState>) -> Result<bool, CommandError> {
-    let manager = state
-        .shortcut_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "LOCK_ERROR".to_string(),
-            message: "Failed to acquire shortcut manager lock".to_string(),
-        })?;
+    let manager = state.shortcut_manager.lock().map_err(|_| CommandError {
+        code: "LOCK_ERROR".to_string(),
+        message: "Failed to acquire shortcut manager lock".to_string(),
+    })?;
 
     Ok(manager.is_enabled())
 }
@@ -147,7 +132,7 @@ mod tests {
 
     #[test]
     fn test_shortcut_commands_module_compiles() {
-        // Basic compilation test
-        assert!(true);
+        fn assert_managed_state<T: Send + Sync + 'static>() {}
+        assert_managed_state::<ShortcutState>();
     }
 }

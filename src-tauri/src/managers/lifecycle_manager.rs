@@ -21,22 +21,13 @@ pub enum LifecycleError {
 }
 
 /// Configuration for autostart behavior.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AutostartConfig {
     /// Whether autostart is enabled.
     pub enabled: bool,
     /// Whether to start minimized to tray.
     pub minimized: bool,
-}
-
-impl Default for AutostartConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            minimized: false,
-        }
-    }
 }
 
 const LOCK_FILENAME: &str = "muttontext.lock";
