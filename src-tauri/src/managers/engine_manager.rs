@@ -9,13 +9,15 @@
 //!
 //! It handles the full expansion pipeline: keystrokes → buffer → match → expand.
 
-use std::sync::{Arc, Mutex};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{Arc, Mutex, PoisonError};
 use thiserror::Error;
 
 use crate::managers::{
     clipboard_manager::{ArboardProvider, ClipboardError, ClipboardManager},
     expansion_pipeline::ExpansionPipeline,
     input_manager::InputManager,
+    substitution::{Keyboard, SystemKeyboard},
 };
 use crate::models::preferences::PasteMethod;
 use crate::models::{Combo, Preferences};
@@ -73,6 +75,16 @@ impl SystemClipboard {
     }
 }
 
+/// Whether to paste snippets or to type them. There is no xdotool on macOS, where
+/// this method pastes as well.
+fn uses_paste(method: PasteMethod, is_macos: bool) -> bool {
+    match method {
+        PasteMethod::Clipboard => true,
+        PasteMethod::SimulateKeystrokes => false,
+        PasteMethod::XdotoolType => is_macos,
+    }
+}
+
 /// Current state of the expansion engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineStatus {
@@ -89,6 +101,8 @@ struct EngineInner {
     input_manager: InputManager,
     expansion_pipeline: ExpansionPipeline,
     clipboard: SystemClipboard,
+    /// Presses the keys of an expansion. Tests use another one.
+    keyboard: Box<dyn Keyboard>,
     focus_detector: Box<dyn FocusDetector>,
     status: EngineStatus,
     paste_method: PasteMethod,
@@ -138,32 +152,22 @@ impl EngineManager {
         state: &mut EngineInner,
         match_result: crate::managers::matching::MatchResult,
     ) -> Option<ExpansionResult> {
-        let substitution = state.expansion_pipeline.substitution();
-        let (keyword_len, snippet) = (match_result.keyword_len, &match_result.snippet);
-
-        // Perform the actual substitution based on paste method
-        let substitution_result = match state.paste_method {
-            PasteMethod::Clipboard => match state.clipboard.get() {
-                Ok(clipboard) => {
-                    substitution.substitute_via_clipboard(keyword_len, snippet, clipboard)
-                }
-                Err(e) => {
-                    tracing::warn!("Typing the snippet instead of pasting it: {}", e);
-                    substitution.substitute_via_keystrokes(keyword_len, snippet)
-                }
-            },
-            PasteMethod::SimulateKeystrokes => {
-                substitution.substitute_via_keystrokes(keyword_len, snippet)
-            }
-            PasteMethod::XdotoolType => substitution.substitute_via_xdotool(keyword_len, snippet),
+        let paste = uses_paste(state.paste_method, cfg!(target_os = "macos"));
+        let clipboard = if paste || match_result.snippet.contains("#{") {
+            state
+                .clipboard
+                .get()
+                .inspect_err(|e| tracing::warn!("Expanding without the clipboard: {}", e))
+                .ok()
+        } else {
+            None
         };
-
-        match substitution_result {
-            Ok(()) => Some(ExpansionResult {
-                combo_id: match_result.combo_id,
-                keyword: match_result.keyword,
-                snippet: match_result.snippet,
-            }),
+        let keyboard = &mut *state.keyboard;
+        match state
+            .expansion_pipeline
+            .expand(match_result, clipboard, paste, keyboard)
+        {
+            Ok(result) => Some(result),
             Err(e) => {
                 tracing::error!("Substitution failed: {}", e);
                 None
@@ -193,6 +197,7 @@ impl EngineManager {
             input_manager,
             expansion_pipeline,
             clipboard,
+            keyboard: Box::new(SystemKeyboard::default()),
             focus_detector,
             status: EngineStatus::Stopped,
             paste_method: PasteMethod::default(),
@@ -248,7 +253,8 @@ impl EngineManager {
         }
     }
 
-    /// Registers a callback to be invoked when a combo is successfully used.
+    /// Registers a callback to be invoked when a combo is successfully used. It
+    /// has to be registered before the engine is started and may use the engine.
     pub fn on_combo_used<F>(&mut self, callback: F)
     where
         F: Fn(uuid::Uuid) + Send + Sync + 'static,
@@ -343,27 +349,35 @@ impl EngineManager {
                         // CFRunLoop before posting CGEvents
                         std::thread::sleep(std::time::Duration::from_millis(5));
 
-                        if let Ok(mut state) = inner_for_expansion.lock() {
-                            if let Some(expansion_result) =
-                                Self::perform_expansion(&mut state, match_result)
-                            {
+                        let mut state = inner_for_expansion
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner);
+                        // The lock is held outside, so a panic does not poison it.
+                        let result = catch_unwind(AssertUnwindSafe(|| {
+                            Self::perform_expansion(&mut state, match_result)
+                        }));
+
+                        // PHASE 4: Unsuppress AFTER a delay on a background thread.
+                        // Queued events from the hook are discarded while suppressed,
+                        // preventing re-triggering if the snippet contains the keyword.
+                        state
+                            .input_manager
+                            .unsuppress_after(std::time::Duration::from_millis(500));
+                        drop(state);
+
+                        match result {
+                            Ok(Some(expansion)) => {
                                 tracing::info!(
                                     "Expanded combo: '{}' → {} chars",
-                                    expansion_result.keyword,
-                                    expansion_result.snippet.len()
+                                    expansion.keyword,
+                                    expansion.text.len()
                                 );
-
                                 if let Some(ref cb) = combo_used_cb_clone {
-                                    cb(expansion_result.combo_id);
+                                    cb(expansion.combo_id);
                                 }
                             }
-
-                            // PHASE 4: Unsuppress AFTER a delay on a background thread.
-                            // Queued events from the hook are discarded while suppressed,
-                            // preventing re-triggering if the snippet contains the keyword.
-                            state
-                                .input_manager
-                                .unsuppress_after(std::time::Duration::from_millis(500));
+                            Ok(None) => {}
+                            Err(_) => tracing::error!("The expansion ended unexpectedly"),
                         }
                     });
                 }
@@ -639,6 +653,151 @@ mod tests {
         // 7. Buffer remains empty (xdotool output not captured because we were paused)
     }
 
-    // Note: Full integration tests require a display server and are
-    // better suited for manual testing or CI with Xvfb.
+    // ── From the typed key to the pressed keys ────────────────────
+
+    use crate::managers::substitution::mock::{MockKeyboard, Pressed};
+    use crate::managers::substitution::SubstitutionError;
+    use crate::models::combo::ComboBuilder;
+    use crate::platform::keyboard_hook::{Key, KeyEvent, KeyEventType, Modifiers};
+    use crate::platform::mock::{MockFocusDetector, MockKeyboardHook};
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::{Duration, Instant};
+
+    /// A running engine without a clipboard, which therefore types the snippets.
+    struct RunningEngine {
+        engine: Arc<EngineManager>,
+        hook: MockKeyboardHook,
+        pressed: Arc<Mutex<Vec<Pressed>>>,
+        /// The results of `on_use` for every combo that is used.
+        used: Receiver<(uuid::Uuid, bool)>,
+    }
+
+    impl RunningEngine {
+        fn start(
+            combos: &[Combo],
+            on_press: impl FnMut(&Pressed) -> Result<(), SubstitutionError> + Send + 'static,
+        ) -> Self {
+            let hook = MockKeyboardHook::new();
+            let mut engine = EngineManager::with_parts(Box::new(hook.clone()), || {
+                Err(ClipboardError::AccessFailed("no display".into()))
+            });
+            let keyboard = MockKeyboard {
+                on_press: Some(Box::new(on_press)),
+                ..Default::default()
+            };
+            let pressed = keyboard.pressed.clone();
+            {
+                let mut inner = engine.inner.lock().unwrap();
+                inner.keyboard = Box::new(keyboard);
+                inner.focus_detector = Box::new(MockFocusDetector::new());
+            }
+            let (sender, used) = channel();
+            let inner = Arc::downgrade(&engine.inner);
+            engine.on_combo_used(move |id| {
+                let inner = inner.upgrade().unwrap();
+                let is_engine_available = inner.try_lock().is_ok();
+                sender.send((id, is_engine_available)).unwrap();
+            });
+            engine.load_combos(combos).unwrap();
+            engine.start().unwrap();
+            Self {
+                engine: Arc::new(engine),
+                hook,
+                pressed,
+                used,
+            }
+        }
+
+        fn type_text(&self, text: &str) {
+            for c in text.chars() {
+                let key = Key::Char(c);
+                let event = KeyEvent::new(key, KeyEventType::Press, Modifiers::default());
+                self.hook.inject_event(event);
+            }
+        }
+
+        /// Types `text` until the engine presses `count` keys in total. It
+        /// ignores what is typed until some time after an expansion.
+        fn type_until_pressed(&self, text: &str, count: usize) -> Vec<Pressed> {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(20) {
+                self.type_text(text);
+                std::thread::sleep(Duration::from_millis(50));
+                let pressed = self.pressed.lock().unwrap().clone();
+                if pressed.len() >= count {
+                    return pressed;
+                }
+            }
+            panic!("only pressed {:?}", self.pressed.lock().unwrap());
+        }
+    }
+
+    fn combo(keyword: &str, snippet: &str) -> Combo {
+        let combo = ComboBuilder::new().keyword(keyword).snippet(snippet);
+        combo.build().unwrap()
+    }
+
+    #[test]
+    fn test_typed_keyword_is_replaced_by_the_evaluated_snippet() {
+        let combos = [
+            combo("greet", "Hi #{combo:name}#{cursor}!\n"),
+            combo("name", "Zoë"),
+        ];
+        let running = RunningEngine::start(&combos, |_| Ok(()));
+        assert_eq!(
+            running.type_until_pressed("greet", 3),
+            [
+                Pressed::Delete(5),
+                Pressed::Type("Hi Zoë!\n".into()),
+                Pressed::Left(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_use_of_a_combo_is_reported_while_the_engine_is_available() {
+        let sig = combo("sig", "Bye");
+        let id = sig.id;
+        let running = RunningEngine::start(&[sig], |_| Ok(()));
+        running.type_text("sig");
+        let used = running.used.recv_timeout(Duration::from_secs(20));
+        assert_eq!(used, Ok((id, true)));
+    }
+
+    #[test]
+    fn test_failed_expansion_does_not_count_as_a_use() {
+        let running = RunningEngine::start(&[combo("sig", "Bye")], |_| {
+            Err(SubstitutionError::SimulationFailed("mock".into()))
+        });
+        running.type_text("sig");
+        let used = running.used.recv_timeout(Duration::from_millis(200));
+        assert!(used.is_err());
+        assert_eq!(running.engine.status().unwrap(), EngineStatus::Running);
+    }
+
+    #[test]
+    fn test_engine_keeps_working_after_a_panic() {
+        let mut panics = vec![true, false];
+        let running = RunningEngine::start(&[combo("sig", "Bye")], move |pressed| {
+            if matches!(pressed, Pressed::Delete(_)) && panics.pop() == Some(false) {
+                panic!("while a key is pressed");
+            }
+            Ok(())
+        });
+        let pressed = running.type_until_pressed("sig", 2);
+        assert_eq!(pressed, [Pressed::Delete(3), Pressed::Type("Bye".into())]);
+        assert_eq!(running.engine.status().unwrap(), EngineStatus::Running);
+    }
+
+    #[test]
+    fn test_methods_that_paste() {
+        for (method, linux, macos) in [
+            (PasteMethod::Clipboard, true, true),
+            (PasteMethod::SimulateKeystrokes, false, false),
+            (PasteMethod::XdotoolType, false, true),
+        ] {
+            assert_eq!(uses_paste(method, false), linux);
+            assert_eq!(uses_paste(method, true), macos);
+        }
+    }
 }

@@ -11,13 +11,14 @@ interface Variable {
 interface VariableCategory {
   name: string;
   variables: Variable[];
-  advanced?: boolean;
 }
 
 interface InsertVariableMenuProps {
   onInsert: (variable: string) => void;
 }
 
+// Only variables that `variable_evaluator.rs` evaluates. A test there reads this
+// list, so every `syntax` has to be a string that works as it is.
 const VARIABLE_CATEGORIES: VariableCategory[] = [
   {
     name: "Date/Time",
@@ -25,27 +26,27 @@ const VARIABLE_CATEGORIES: VariableCategory[] = [
       {
         syntax: "#{date}",
         name: "date",
-        description: "Current date in locale format",
+        description: "Current date, e.g. 2026-12-25",
       },
       {
         syntax: "#{time}",
         name: "time",
-        description: "Current time in locale format",
+        description: "Current time, e.g. 14:30:05",
       },
       {
         syntax: "#{dateTime}",
         name: "dateTime",
-        description: "Current date and time in locale format",
+        description: "Current date and time, e.g. 2026-12-25 14:30:05",
       },
       {
-        syntax: "#{dateTime:format}",
+        syntax: "#{dateTime:%d.%m.%Y %H:%M}",
         name: "dateTime:format",
-        description: "Date/time with custom format string",
+        description: "Date and time in your own strftime format",
       },
       {
-        syntax: "#{dateTime:shift:format}",
+        syntax: "#{dateTime:+1d:%Y-%m-%d}",
         name: "dateTime:shift:format",
-        description: "Date/time with offset (e.g., +1d, -2h)",
+        description: "Shifted date, here tomorrow. Units: s, m, h, d, w, M (months), y",
       },
     ],
   },
@@ -55,7 +56,7 @@ const VARIABLE_CATEGORIES: VariableCategory[] = [
       {
         syntax: "#{clipboard}",
         name: "clipboard",
-        description: "Current clipboard content",
+        description: "Text on the clipboard",
       },
     ],
   },
@@ -85,12 +86,7 @@ const VARIABLE_CATEGORIES: VariableCategory[] = [
       {
         syntax: "#{cursor}",
         name: "cursor",
-        description: "Cursor position after expansion",
-      },
-      {
-        syntax: "#{input:prompt}",
-        name: "input:prompt",
-        description: "Prompt user for input",
+        description: "Position of the cursor after the expansion",
       },
     ],
   },
@@ -98,47 +94,11 @@ const VARIABLE_CATEGORIES: VariableCategory[] = [
     name: "System",
     variables: [
       {
-        syntax: "#{envVar:name}",
+        syntax: "#{envVar:USER}",
         name: "envVar:name",
-        description: "Environment variable value",
+        description: "Environment variable: USER, HOME, LANG, PATH, SHELL and a few more",
       },
     ],
-  },
-  {
-    name: "Keys",
-    variables: [
-      {
-        syntax: "#{key:name}",
-        name: "key:name",
-        description: "Press a single key (e.g., Enter, Tab)",
-      },
-      {
-        syntax: "#{key:name:count}",
-        name: "key:name:count",
-        description: "Press a key multiple times",
-      },
-      {
-        syntax: "#{shortcut:keys}",
-        name: "shortcut:keys",
-        description: "Press key combination (e.g., Ctrl+C)",
-      },
-      {
-        syntax: "#{delay:ms}",
-        name: "delay:ms",
-        description: "Pause expansion for milliseconds",
-      },
-    ],
-  },
-  {
-    name: "Script",
-    variables: [
-      {
-        syntax: "#{shell:path}",
-        name: "shell:path",
-        description: "Execute shell script and insert output",
-      },
-    ],
-    advanced: true,
   },
 ];
 
@@ -165,13 +125,8 @@ export function InsertVariableMenu({ onInsert }: InsertVariableMenuProps) {
             <div key={category.name}>
               {categoryIndex > 0 && <DropdownMenu.Separator className="h-px bg-gray-200 my-1" />}
 
-              <DropdownMenu.Label className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase flex items-center gap-2">
+              <DropdownMenu.Label className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase">
                 {category.name}
-                {category.advanced && (
-                  <span className="text-orange-500 text-xs font-normal normal-case">
-                    (Advanced)
-                  </span>
-                )}
               </DropdownMenu.Label>
 
               {category.variables.map((variable) => (

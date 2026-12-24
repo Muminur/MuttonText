@@ -3,10 +3,12 @@ pub mod managers;
 pub mod models;
 pub mod platform;
 pub mod startup;
+pub mod usage_stats;
 pub mod utils;
 
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 
+use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
 use commands::data_commands::{BackupState, UpdateState};
@@ -75,7 +77,12 @@ pub fn run() {
     // Always try to start the engine — rdev::listen will silently receive no
     // events if accessibility is not granted, but the AXIsProcessTrusted check
     // can be unreliable on macOS Ventura with ad-hoc signed apps.
-    let engine_manager = EngineManager::new();
+    let mut engine_manager = EngineManager::new();
+    let (used, uses) = mpsc::channel();
+    engine_manager.on_combo_used(move |id| {
+        // This only fails if the thread that counts the uses is gone.
+        let _ = used.send(id);
+    });
     warnings.extend(startup::start_engine(
         &engine_manager,
         &data.combos,
@@ -107,6 +114,12 @@ pub fn run() {
             if !recovered {
                 commands::data_commands::auto_backup(app.handle());
             }
+
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let library = handle.state::<AppState>();
+                usage_stats::record_uses(uses, &library, usage_stats::SAVE_DELAY);
+            });
 
             Ok(())
         })
@@ -190,8 +203,13 @@ pub fn run() {
             commands::engine_commands::check_accessibility,
             commands::engine_commands::request_accessibility,
         ])
-        .run(tauri::generate_context!())
-        .unwrap_or_else(|e| exit_with_error(&format!("the window could not be opened: {e}")));
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| exit_with_error(&format!("the window could not be opened: {e}")))
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                usage_stats::save_uses(&app.state::<AppState>());
+            }
+        });
 }
 
 #[cfg(test)]

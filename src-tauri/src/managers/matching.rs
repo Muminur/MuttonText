@@ -243,6 +243,29 @@ impl MatcherEngine {
         None
     }
 
+    /// Returns the snippet of the combo with the given keyword.
+    ///
+    /// The same spelling is preferred. Otherwise, upper and lower case only
+    /// matter if they do for that combo.
+    pub fn find_snippet(&self, keyword: &str) -> Option<&str> {
+        let lowercase = keyword.to_lowercase();
+        let entries = || {
+            let by_len = self
+                .strict_by_len
+                .values()
+                .chain(self.loose_by_len.values());
+            by_len.flatten()
+        };
+        entries()
+            .find(|entry| entry.keyword == keyword)
+            .or_else(|| {
+                entries().find(|entry| {
+                    !entry.case_sensitive && entry.keyword.to_lowercase() == lowercase
+                })
+            })
+            .map(|entry| entry.snippet.as_str())
+    }
+
     /// Returns the number of indexed combos.
     pub fn combo_count(&self) -> usize {
         let strict: usize = self.strict_by_len.values().map(|v| v.len()).sum();
@@ -278,6 +301,38 @@ mod tests {
 
     fn loose(keyword: &str, snippet: &str) -> Combo {
         make_combo(keyword, snippet, MatchingMode::Loose, false)
+    }
+
+    // ── Lookup by keyword ─────────────────────────────────────────
+
+    #[test]
+    fn test_find_snippet() {
+        let mut disabled = strict("off", "disabled");
+        disabled.enabled = false;
+        let mut engine = MatcherEngine::new();
+        engine.load_combos(&[
+            strict("Sig", "any case"),
+            loose("ägypten", "loose"),
+            make_combo("API", "case-sensitive", MatchingMode::Strict, true),
+            make_combo("SIG", "exact", MatchingMode::Loose, true),
+            disabled,
+        ]);
+        for (keyword, expected) in [
+            ("Sig", Some("any case")),
+            ("sig", Some("any case")),
+            ("SIG", Some("exact")),
+            ("ÄGYPTEN", Some("loose")),
+            ("API", Some("case-sensitive")),
+            ("api", None),
+            ("off", None),
+            ("si", None),
+            ("", None),
+        ] {
+            assert_eq!(engine.find_snippet(keyword), expected, "{keyword}");
+        }
+        // Whether a keyword may be expanded has been decided before.
+        engine.pause();
+        assert!(engine.find_snippet("sig").is_some());
     }
 
     // ── StrictMatcher unit tests ──────────────────────────────────

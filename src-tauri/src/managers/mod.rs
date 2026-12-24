@@ -32,9 +32,7 @@ pub use substitution::SubstitutionEngine;
 pub mod variable_evaluator;
 
 // Re-export Milestone 7 types
-pub use variable_evaluator::{
-    EvalContext, EvalResult, KeyAction, VariableError, VariableEvaluator,
-};
+pub use variable_evaluator::{EvalContext, EvalResult, VariableError, VariableEvaluator};
 
 pub mod shortcut_manager;
 

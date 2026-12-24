@@ -1,26 +1,19 @@
 //! Expansion pipeline for MuttonText.
 //!
 //! Connects the matching engine to the substitution engine, orchestrating the
-//! full flow: buffer analysis -> match detection -> keyword deletion -> snippet
-//! insertion -> usage tracking.
+//! full flow: buffer analysis -> match detection -> variable evaluation ->
+//! keyword deletion -> snippet insertion -> usage tracking.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use chrono::Utc;
-use thiserror::Error;
 use uuid::Uuid;
 
 use crate::managers::clipboard_manager::{ClipboardManager, ClipboardProvider};
 use crate::managers::matching::{MatchResult, MatcherEngine};
-use crate::managers::substitution::{SubstitutionEngine, SubstitutionError};
+use crate::managers::substitution::{Keyboard, SubstitutionEngine, SubstitutionError};
+use crate::managers::variable_evaluator::{EvalContext, EvalResult, VariableEvaluator};
 use crate::models::{Combo, Preferences};
-
-/// Errors arising from the expansion pipeline.
-#[derive(Debug, Error)]
-pub enum ExpansionError {
-    #[error("Matching error: {0}")]
-    Matching(String),
-    #[error("Substitution error: {0}")]
-    Substitution(#[from] SubstitutionError),
-}
 
 /// Result of a successful expansion.
 #[derive(Debug, Clone)]
@@ -29,8 +22,8 @@ pub struct ExpansionResult {
     pub combo_id: Uuid,
     /// The keyword that was matched and removed.
     pub keyword: String,
-    /// The snippet that was inserted.
-    pub snippet: String,
+    /// The text that was inserted.
+    pub text: String,
 }
 
 /// The expansion pipeline connects buffer matching to text substitution.
@@ -40,7 +33,7 @@ pub struct ExpansionResult {
 pub struct ExpansionPipeline {
     matcher: MatcherEngine,
     substitution: SubstitutionEngine,
-    /// Whether sound feedback is enabled (stub for future implementation).
+    /// Whether sound feedback is enabled, see `signal_expansion`.
     play_sound: bool,
 }
 
@@ -114,115 +107,72 @@ impl ExpansionPipeline {
         self.matcher.find_match(buffer, current_app)
     }
 
-    /// Performs the full expansion: match detection, keyword deletion, and
-    /// snippet insertion via clipboard.
+    /// Replaces the typed keyword with the evaluated snippet.
     ///
-    /// Returns `Some(ExpansionResult)` if a match was found and expansion succeeded.
-    pub fn expand_via_clipboard<P: ClipboardProvider>(
+    /// The clipboard is used for `#{clipboard}` and, if `paste` is set, to insert
+    /// the text. Without a clipboard, the text is typed.
+    pub fn expand<P: ClipboardProvider>(
         &self,
-        buffer: &str,
-        current_app: Option<&str>,
-        clipboard_mgr: &mut ClipboardManager<P>,
-    ) -> Result<Option<ExpansionResult>, ExpansionError> {
-        let match_result = match self.matcher.find_match(buffer, current_app) {
-            Some(m) => m,
-            None => return Ok(None),
-        };
-
-        tracing::info!(
-            "Expanding combo: keyword='{}', snippet_len={}",
-            match_result.keyword,
-            match_result.snippet.len()
+        matched: MatchResult,
+        mut clipboard: Option<&mut ClipboardManager<P>>,
+        paste: bool,
+        keyboard: &mut dyn Keyboard,
+    ) -> Result<ExpansionResult, SubstitutionError> {
+        let provider = clipboard.as_deref_mut().map(ClipboardManager::provider_mut);
+        let text = render_snippet(
+            &matched.snippet,
+            provider.map(|provider| provider as &mut dyn ClipboardProvider),
+            &|keyword| self.matcher.find_snippet(keyword).map(String::from),
         );
-
-        self.substitution.substitute_via_clipboard(
-            match_result.keyword_len,
-            &match_result.snippet,
-            clipboard_mgr,
-        )?;
-
-        if self.play_sound {
-            play_expansion_sound();
-        }
-
-        Ok(Some(ExpansionResult {
-            combo_id: match_result.combo_id,
-            keyword: match_result.keyword,
-            snippet: match_result.snippet,
-        }))
+        let clipboard = clipboard.filter(|_| paste);
+        self.substitution
+            .substitute(matched.keyword_len, &text, clipboard, keyboard)?;
+        Ok(ExpansionResult {
+            combo_id: matched.combo_id,
+            keyword: matched.keyword,
+            text: text.text,
+        })
     }
 
-    /// Performs the full expansion via keystroke simulation.
-    pub fn expand_via_keystrokes(
-        &self,
-        buffer: &str,
-        current_app: Option<&str>,
-    ) -> Result<Option<ExpansionResult>, ExpansionError> {
-        let match_result = match self.matcher.find_match(buffer, current_app) {
-            Some(m) => m,
-            None => return Ok(None),
-        };
-
-        tracing::info!(
-            "Expanding combo via keystrokes: keyword='{}', snippet_len={}",
-            match_result.keyword,
-            match_result.snippet.len()
-        );
-
-        self.substitution
-            .substitute_via_keystrokes(match_result.keyword_len, &match_result.snippet)?;
-
+    /// Plays a sound if the user wants one. Nothing calls this yet.
+    pub fn signal_expansion(&self) {
         if self.play_sound {
             play_expansion_sound();
         }
-
-        Ok(Some(ExpansionResult {
-            combo_id: match_result.combo_id,
-            keyword: match_result.keyword,
-            snippet: match_result.snippet,
-        }))
     }
+}
 
-    /// Performs the full expansion via xdotool type command.
-    pub fn expand_via_xdotool(
-        &self,
-        buffer: &str,
-        current_app: Option<&str>,
-    ) -> Result<Option<ExpansionResult>, ExpansionError> {
-        let match_result = match self.matcher.find_match(buffer, current_app) {
-            Some(m) => m,
-            None => return Ok(None),
-        };
-
-        tracing::info!(
-            "Expanding combo via xdotool: keyword='{}', snippet_len={}",
-            match_result.keyword,
-            match_result.snippet.len()
-        );
-
-        self.substitution
-            .substitute_via_xdotool(match_result.keyword_len, &match_result.snippet)?;
-
-        if self.play_sound {
-            play_expansion_sound();
-        }
-
-        Ok(Some(ExpansionResult {
-            combo_id: match_result.combo_id,
-            keyword: match_result.keyword,
-            snippet: match_result.snippet,
-        }))
+/// Returns the text to insert for a snippet.
+///
+/// This happens before the keyword is deleted and always succeeds: if the snippet
+/// cannot be evaluated, it is inserted as it is.
+pub fn render_snippet<'a>(
+    snippet: &str,
+    clipboard: Option<&'a mut dyn ClipboardProvider>,
+    combo_lookup: &'a dyn Fn(&str) -> Option<String>,
+) -> EvalResult {
+    // A panic would otherwise leave the engine unusable until the next start.
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        VariableEvaluator.evaluate(snippet, &mut EvalContext::new(clipboard, combo_lookup))
+    }));
+    match result {
+        Ok(Ok(text)) => return text,
+        Ok(Err(e)) => tracing::warn!("The snippet is inserted as it is: {}", e),
+        Err(_) => tracing::error!("Evaluating the snippet failed, it is inserted as it is"),
+    }
+    EvalResult {
+        text: snippet.to_string(),
+        cursor: None,
     }
 }
 
 /// Updates usage statistics for a combo after successful expansion.
 ///
-/// Increments `use_count` and sets `last_used` to now. The caller is
-/// responsible for persisting the updated combo.
+/// Increments `use_count` and sets `last_used` to now. This is no modification of
+/// the combo itself. The caller is responsible for persisting the updated combo.
 pub fn update_usage_stats(combo: &mut Combo) {
-    combo.use_count += 1;
+    combo.use_count = combo.use_count.saturating_add(1);
     combo.last_used = Some(Utc::now());
-    combo.modified_at = Utc::now();
     tracing::debug!(
         "Updated usage stats for combo '{}': use_count={}",
         combo.keyword,
@@ -275,6 +225,9 @@ fn play_beep() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::managers::clipboard_manager::mock::MockClipboard;
+    use crate::managers::substitution::mock::{MockKeyboard, Pressed};
+    use crate::managers::substitution::SubstitutionConfig;
     use crate::models::combo::ComboBuilder;
     use crate::models::matching::MatchingMode;
 
@@ -458,14 +411,113 @@ mod tests {
     }
 
     #[test]
-    fn test_update_usage_stats_updates_modified_at() {
+    fn test_update_usage_stats_is_no_modification() {
         let mut combo = make_combo("sig", "Best regards");
-        let original_modified = combo.modified_at;
+        let modified_at = combo.modified_at - chrono::TimeDelta::days(1);
+        combo.modified_at = modified_at;
 
-        // Small sleep not needed; chrono is precise enough
         update_usage_stats(&mut combo);
 
-        assert!(combo.modified_at >= original_modified);
+        assert_eq!(combo.modified_at, modified_at);
+    }
+
+    // ── Evaluation of the snippet ─────────────────────────────────
+
+    #[test]
+    fn test_render_snippet_evaluates_variables() {
+        let mut clipboard = MockClipboard::with_text("copied");
+        let text = render_snippet(
+            "<#{clipboard}> #{combo:x}#{cursor}!",
+            Some(&mut clipboard),
+            &|keyword| Some(format!("[{keyword}]")),
+        );
+        assert_eq!(text.text, "<copied> [x]!");
+        assert_eq!(text.cursor, Some(12));
+    }
+
+    #[test]
+    fn test_render_snippet_falls_back_to_the_snippet() {
+        let mut clipboard = MockClipboard::with_text(&"x".repeat(600_000));
+        let panics = |_: &str| -> Option<String> { panic!("in the lookup") };
+        let finds_nothing = |_: &str| None;
+        let snippet = "a #{cursor}#{clipboard}#{clipboard}";
+        let text = render_snippet(snippet, Some(&mut clipboard), &finds_nothing);
+        assert_eq!((text.text.as_str(), text.cursor), (snippet, None));
+
+        for snippet in ["a #{date}#{combo:x}", "a #{cursor}#{upper:x}"] {
+            let text = render_snippet(snippet, None, &panics);
+            assert_eq!((text.text.as_str(), text.cursor), (snippet, None));
+        }
+    }
+
+    // ── Expansion ─────────────────────────────────────────────────
+
+    fn pipeline() -> ExpansionPipeline {
+        let config = SubstitutionConfig {
+            paste_restore_delay_ms: 0,
+            ..Default::default()
+        };
+        let mut disabled = make_combo("off", "disabled");
+        disabled.enabled = false;
+        let mut pipeline =
+            ExpansionPipeline::new(MatcherEngine::new(), SubstitutionEngine::new(config));
+        pipeline.load_combos(&[
+            make_combo("sig", "Dear #{cursor},\n#{upper:name}"),
+            make_combo("name", "Zoë"),
+            make_combo("path", r"C:\\temp\#{x}"),
+            make_combo("quote", "> #{clipboard}"),
+            make_combo("bad", "#{combo:off}"),
+            disabled,
+        ]);
+        pipeline
+    }
+
+    /// Expands `keyword` while "copied" is on the clipboard.
+    fn expand(keyword: &str, with_clipboard: bool, paste: bool) -> (String, Vec<Pressed>) {
+        let pipeline = pipeline();
+        let clipboard = MockClipboard::with_text("copied");
+        let mut keyboard = MockKeyboard {
+            clipboard: clipboard.clone(),
+            ..Default::default()
+        };
+        let mut manager = ClipboardManager::new(clipboard.clone());
+        let result = pipeline.expand(
+            pipeline.process_buffer(keyword, None).unwrap(),
+            with_clipboard.then_some(&mut manager),
+            paste,
+            &mut keyboard,
+        );
+        assert_eq!(clipboard.text().unwrap(), "copied");
+        let pressed = keyboard.pressed.lock().unwrap().clone();
+        (result.unwrap().text, pressed)
+    }
+
+    #[test]
+    fn test_expand_inserts_the_evaluated_text() {
+        let text = "Dear ,\nZOË";
+        let paste = Pressed::Paste(Some(text.into()));
+        for (with_clipboard, paste_if_possible, insert) in [
+            (true, true, paste),
+            (true, false, Pressed::Type(text.into())),
+            (false, true, Pressed::Type(text.into())),
+        ] {
+            let (inserted, pressed) = expand("sig", with_clipboard, paste_if_possible);
+            assert_eq!(inserted, text);
+            assert_eq!(pressed, [Pressed::Delete(3), insert, Pressed::Left(5)]);
+        }
+    }
+
+    #[test]
+    fn test_expand_uses_the_clipboard_even_if_the_text_is_typed() {
+        assert_eq!(expand("quote", true, true).0, "> copied");
+        assert_eq!(expand("quote", true, false).0, "> copied");
+        assert_eq!(expand("quote", false, false).0, "> ");
+    }
+
+    #[test]
+    fn test_expand_keeps_what_is_not_a_variable() {
+        assert_eq!(expand("path", true, true).0, r"C:\\temp\#{x}");
+        assert_eq!(expand("bad", true, true).0, "#{combo:off}");
     }
 
     // ── Pipeline construction tests ───────────────────────────────
@@ -534,12 +586,6 @@ mod tests {
         assert_eq!(m.keyword, "sig");
         assert_eq!(m.snippet, "Best regards,\nJohn");
         assert_eq!(m.keyword_len, 3);
-    }
-
-    #[test]
-    fn test_expansion_error_display() {
-        let err = ExpansionError::Matching("test".to_string());
-        assert!(err.to_string().contains("test"));
     }
 
     #[test]

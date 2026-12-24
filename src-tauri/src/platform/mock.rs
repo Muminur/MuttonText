@@ -18,7 +18,9 @@ type KeyCallback = Box<dyn Fn(KeyEvent) + Send + Sync>;
 // MockKeyboardHook
 // ---------------------------------------------------------------------------
 
-/// A keyboard hook that records calls and lets tests inject events.
+/// A keyboard hook that records calls and lets tests inject events. Clones share
+/// their state, so that a test can keep one.
+#[derive(Clone)]
 pub struct MockKeyboardHook {
     running: Arc<AtomicBool>,
     callback: Arc<Mutex<Option<KeyCallback>>>,

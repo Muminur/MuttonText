@@ -22,6 +22,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::managers::combo_manager::{ComboManager, ComboManagerError};
 use crate::managers::preferences_manager::{PreferencesError, PreferencesManager};
+use uuid::Uuid;
 
 use super::engine_commands::EngineState;
 use super::error::CommandError;
@@ -74,6 +75,18 @@ impl AppState {
     ) -> Result<(T, Result<(), CommandError>), CommandError> {
         let value = change(&mut lock(&self.combo_manager))?;
         Ok((value, self.update_engine(engine)))
+    }
+
+    /// Counts an expansion of a combo, but only in memory. The engine has no use
+    /// for the counts.
+    pub fn record_use(&self, id: Uuid) -> Result<(), CommandError> {
+        lock(&self.combo_manager)?.record_use(id);
+        Ok(())
+    }
+
+    /// Saves the expansions that have been counted, if there are new ones.
+    pub fn save_uses(&self) -> Result<(), CommandError> {
+        Ok(lock(&self.combo_manager)?.save_uses()?)
     }
 
     fn update_engine(&self, engine: &EngineState) -> Result<(), CommandError> {
@@ -144,7 +157,6 @@ mod tests {
     use crate::models::combo::Combo;
     use crate::models::group::Group;
     use crate::models::preferences::{PasteMethod, Preferences};
-    use uuid::Uuid;
 
     /// IDs that the operations below work on.
     #[derive(Clone, Copy)]
