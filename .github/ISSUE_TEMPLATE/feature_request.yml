@@ -1,0 +1,37 @@
+name: Feature request
+description: Suggest an improvement or a new feature
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [open requests](https://github.com/Muminur/MuttonText/issues?q=is%3Aissue+label%3Aenhancement) and the list of [features that are not yet available](https://github.com/Muminur/MuttonText#not-yet-available) first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you want to solve?
+      placeholder: When I …, I have to …
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What should MuttonText do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead?
+      description: Optional. Other apps that solve this, or a workaround you use.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Which system is this for?
+      options:
+        - All
+        - Linux, X11
+        - Linux, Wayland
+        - macOS
+    validations:
+      required: true

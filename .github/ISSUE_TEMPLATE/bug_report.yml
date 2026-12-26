@@ -1,0 +1,77 @@
+name: Bug report
+description: Something in MuttonText does not work as described
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [known limitations](https://github.com/Muminur/MuttonText#known-limitations) and [troubleshooting](https://github.com/Muminur/MuttonText#troubleshooting) first.
+        For a security problem, follow the [security policy](https://github.com/Muminur/MuttonText/blob/main/SECURITY.md) instead.
+  - type: input
+    id: version
+    attributes:
+      label: MuttonText version
+      description: Open Preferences → Updates or the About dialog.
+      placeholder: "0.6.4"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: On Linux, add your desktop environment.
+      placeholder: Ubuntu 24.04 with GNOME, or macOS 15.1 on an M2
+    validations:
+      required: true
+  - type: dropdown
+    id: session
+    attributes:
+      label: Session type
+      description: On Linux, run `echo $XDG_SESSION_TYPE` to find out.
+      options:
+        - Linux, X11
+        - Linux, Wayland
+        - macOS
+        - I don't know
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install MuttonText?
+      options:
+        - .deb package
+        - .rpm package
+        - AppImage
+        - .dmg (macOS)
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the keyword, the matching mode, the paste method and the app you typed in, if they matter.
+      placeholder: |
+        1. Create a combo with the keyword …
+        2. Type it in …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Optional. On Linux, quit the app, run `muttontext` in a terminal and repeat the problem. The log contains your keywords, so remove anything private.
+      render: text
