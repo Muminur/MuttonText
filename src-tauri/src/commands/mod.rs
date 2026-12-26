@@ -1,6 +1,8 @@
 //! Tauri IPC command handlers.
 
 pub mod combo_commands;
+#[cfg(test)]
+mod contract_tests;
 pub mod data_commands;
 pub mod engine_commands;
 pub mod error;

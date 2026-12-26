@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { createComboSchema, createGroupSchema } from "../schemas";
+import { createComboSchema, createGroupSchema, preferencesSchema } from "../schemas";
+import { createDefaultPreferences } from "../utils";
 
 const validCombo = {
   name: "Signature",
@@ -99,5 +100,23 @@ describe("createGroupSchema", () => {
     expect(parse("   ").success).toBe(false);
     expect(parse("x".repeat(200)).success).toBe(true);
     expect(parse("x".repeat(201)).success).toBe(false);
+  });
+});
+
+describe("preferencesSchema", () => {
+  // The limits of PreferencesManager::validate in the backend.
+  it.each([
+    ["backupIntervalHours", 1, 8760],
+    ["maxBackups", 1, 1000],
+  ] as const)("limits %s like the backend", (field, min, max) => {
+    const accepts = (value: number) =>
+      preferencesSchema.safeParse({ ...createDefaultPreferences(), [field]: value }).success;
+    expect([min - 1, min, max, max + 1, 1.5].map(accepts)).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 });

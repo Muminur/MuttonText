@@ -2,14 +2,12 @@ import React, { useEffect, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  FileIcon,
-  EditIcon,
-  ListIcon,
-  FolderIcon,
-  HelpCircleIcon,
-  ChevronDownIcon,
-} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { FileIcon, ListIcon, FolderIcon, HelpCircleIcon, ChevronDownIcon } from "lucide-react";
+import { getErrorMessage } from "@/lib/errors";
+import { useComboStore } from "@/stores/comboStore";
+import { MENU_CONTENT, MENU_ITEM, MENU_SEPARATOR } from "./menuStyles";
+import { Modal } from "./Modal";
 
 interface MenuBarProps {
   onOpenPreferences?: () => void;
@@ -23,8 +21,47 @@ interface MenuBarProps {
   onCheckForUpdates?: () => void;
 }
 
+interface MenuProps {
+  label: string;
+  icon: LucideIcon;
+  testId: string;
+  children: React.ReactNode;
+}
+
+function Menu({ label, icon: Icon, testId, children }: MenuProps) {
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          className="flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-gray-200 dark:hover:bg-gray-700"
+          data-testid={testId}
+        >
+          <Icon size={14} aria-hidden="true" />
+          {label}
+          <ChevronDownIcon size={12} aria-hidden="true" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className={MENU_CONTENT} sideOffset={2}>
+          {children}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+function MenuItem({ onSelect, children }: { onSelect?: () => void; children: React.ReactNode }) {
+  return (
+    <DropdownMenu.Item className={MENU_ITEM} onSelect={() => onSelect?.()}>
+      {children}
+    </DropdownMenu.Item>
+  );
+}
+
+const Separator = () => <DropdownMenu.Separator className={MENU_SEPARATOR} />;
+
 /**
- * Menu bar component with File, Edit, Combos, Groups, and Help menus.
+ * Menu bar component with File, Combos, Groups, and Help menus.
  * Uses Radix UI DropdownMenu for accessible menu implementation.
  */
 export const MenuBar: React.FC<MenuBarProps> = ({
@@ -40,6 +77,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 }) => {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [appVersion, setAppVersion] = useState("");
+  const setActionError = useComboStore((state) => state.setActionError);
 
   useEffect(() => {
     let mounted = true;
@@ -54,258 +92,63 @@ export const MenuBar: React.FC<MenuBarProps> = ({
     };
   }, []);
 
+  const handleExit = async () => {
+    try {
+      await getCurrentWindow().close();
+    } catch (error) {
+      setActionError(getErrorMessage(error));
+    }
+  };
+
   return (
-    <div
+    <nav
       className="flex h-8 items-center gap-1 border-b border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-2"
-      role="menubar"
       aria-label="Main menu"
     >
-      {/* File Menu */}
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            className="flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-gray-200 dark:hover:bg-gray-700"
-            data-testid="file-menu-trigger"
-            role="menuitem"
-            aria-haspopup="true"
-          >
-            <FileIcon size={14} aria-hidden="true" />
-            File
-            <ChevronDownIcon size={12} />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content
-            className="min-w-[180px] rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-md"
-            sideOffset={2}
-          >
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onNewCombo?.()}
-            >
-              New Combo
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onNewGroup?.()}
-            >
-              New Group
-            </DropdownMenu.Item>
-            <DropdownMenu.Separator className="my-1 h-px bg-gray-200 dark:bg-gray-600" />
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onOpenImport?.()}
-            >
-              Import...
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onOpenExport?.()}
-            >
-              Export...
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onOpenBackups?.()}
-            >
-              Backups...
-            </DropdownMenu.Item>
-            <DropdownMenu.Separator className="my-1 h-px bg-gray-200 dark:bg-gray-600" />
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onOpenPreferences?.()}
-            >
-              Preferences
-              <span className="ml-auto pl-4 text-xs text-gray-400">Ctrl+,</span>
-            </DropdownMenu.Item>
-            <DropdownMenu.Separator className="my-1 h-px bg-gray-200 dark:bg-gray-600" />
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => getCurrentWindow().close()}
-            >
-              Exit
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
+      <Menu label="File" icon={FileIcon} testId="file-menu-trigger">
+        <MenuItem onSelect={onNewCombo}>New Combo</MenuItem>
+        <MenuItem onSelect={onNewGroup}>New Group</MenuItem>
+        <Separator />
+        <MenuItem onSelect={onOpenImport}>Import...</MenuItem>
+        <MenuItem onSelect={onOpenExport}>Export...</MenuItem>
+        <MenuItem onSelect={onOpenBackups}>Backups...</MenuItem>
+        <Separator />
+        <MenuItem onSelect={onOpenPreferences}>
+          Preferences
+          <span className="ml-auto pl-4 text-xs text-gray-400"> Ctrl+,</span>
+        </MenuItem>
+        <Separator />
+        <MenuItem onSelect={handleExit}>Exit</MenuItem>
+      </Menu>
 
-      {/* Edit Menu */}
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            className="flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-gray-200 dark:hover:bg-gray-700"
-            data-testid="edit-menu-trigger"
-            role="menuitem"
-            aria-haspopup="true"
-          >
-            <EditIcon size={14} aria-hidden="true" />
-            Edit
-            <ChevronDownIcon size={12} />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content
-            className="min-w-[180px] rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-md"
-            sideOffset={2}
-          >
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => document.execCommand("undo")}
-            >
-              Undo
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => document.execCommand("redo")}
-            >
-              Redo
-            </DropdownMenu.Item>
-            <DropdownMenu.Separator className="my-1 h-px bg-gray-200 dark:bg-gray-600" />
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => document.execCommand("cut")}
-            >
-              Cut
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => document.execCommand("copy")}
-            >
-              Copy
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => document.execCommand("paste")}
-            >
-              Paste
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
+      <Menu label="Combos" icon={ListIcon} testId="combos-menu-trigger">
+        <MenuItem onSelect={onEnableAll}>Enable All</MenuItem>
+        <MenuItem onSelect={onDisableAll}>Disable All</MenuItem>
+      </Menu>
 
-      {/* Combos Menu */}
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            className="flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-gray-200 dark:hover:bg-gray-700"
-            data-testid="combos-menu-trigger"
-            role="menuitem"
-            aria-haspopup="true"
-          >
-            <ListIcon size={14} aria-hidden="true" />
-            Combos
-            <ChevronDownIcon size={12} />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content
-            className="min-w-[180px] rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-md"
-            sideOffset={2}
-          >
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onEnableAll?.()}
-            >
-              Enable All
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onDisableAll?.()}
-            >
-              Disable All
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
+      <Menu label="Groups" icon={FolderIcon} testId="groups-menu-trigger">
+        <MenuItem onSelect={onNewGroup}>New Group</MenuItem>
+      </Menu>
 
-      {/* Groups Menu */}
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            className="flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-gray-200 dark:hover:bg-gray-700"
-            data-testid="groups-menu-trigger"
-            role="menuitem"
-            aria-haspopup="true"
-          >
-            <FolderIcon size={14} aria-hidden="true" />
-            Groups
-            <ChevronDownIcon size={12} />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content
-            className="min-w-[180px] rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-md"
-            sideOffset={2}
-          >
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onNewGroup?.()}
-            >
-              New Group
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
+      <Menu label="Help" icon={HelpCircleIcon} testId="help-menu-trigger">
+        <MenuItem onSelect={() => setAboutOpen(true)}>About</MenuItem>
+        <MenuItem onSelect={onCheckForUpdates}>Check for Updates</MenuItem>
+      </Menu>
 
-      {/* Help Menu */}
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            className="flex items-center gap-1 rounded px-2 py-1 text-sm hover:bg-gray-200 dark:hover:bg-gray-700"
-            data-testid="help-menu-trigger"
-            role="menuitem"
-            aria-haspopup="true"
-          >
-            <HelpCircleIcon size={14} aria-hidden="true" />
-            Help
-            <ChevronDownIcon size={12} />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content
-            className="min-w-[180px] rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 shadow-md"
-            sideOffset={2}
-          >
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => setAboutOpen(true)}
-            >
-              About
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              className="cursor-pointer px-3 py-2 text-sm outline-none hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-gray-100"
-              onSelect={() => onCheckForUpdates?.()}
-            >
-              Check for Updates
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
-      {aboutOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-          onClick={() => setAboutOpen(false)}
-        >
-          <div
-            className="rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 p-6 shadow-xl w-80 text-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">MuttonText</h2>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">
-              A fast, cross-platform text expansion tool
-            </p>
-            <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-              Version: {appVersion || "loading…"}
-            </p>
-            <button
-              className="rounded bg-blue-500 px-4 py-2 text-sm text-white hover:bg-blue-600"
-              onClick={() => setAboutOpen(false)}
-            >
-              Close
-            </button>
-          </div>
+      <Modal
+        open={aboutOpen}
+        onClose={() => setAboutOpen(false)}
+        title="MuttonText"
+        description="About this app"
+        className="w-80"
+      >
+        <div className="p-6 text-center text-sm">
+          <p className="mb-3 text-gray-600 dark:text-gray-400">
+            A fast, cross-platform text expansion tool
+          </p>
+          <p className="text-gray-500 dark:text-gray-400">Version: {appVersion || "loading…"}</p>
         </div>
-      )}
-    </div>
+      </Modal>
+    </nav>
   );
 };

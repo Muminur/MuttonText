@@ -6,6 +6,7 @@ use thiserror::Error;
 
 use crate::managers::preferences_storage::PreferencesStorage;
 use crate::managers::storage::StorageError;
+use crate::managers::update_manager::UpdateManager;
 use crate::models::preferences::{normalize_excluded_apps, Preferences};
 
 /// Highest accepted value of `Preferences::max_backups`.
@@ -58,6 +59,29 @@ impl PreferencesManager {
         prefs.excluded_apps = normalize_excluded_apps(prefs.excluded_apps);
         Self::validate(&prefs)?;
         self.save_and_use(prefs)
+    }
+
+    /// Saves the settings that the user has made. Like `update`, but what is not
+    /// a setting stays as it is.
+    pub fn update_settings(&mut self, prefs: Preferences) -> Result<(), PreferencesError> {
+        self.update(Preferences {
+            skipped_update_version: self.preferences.skipped_update_version.clone(),
+            ..prefs
+        })
+    }
+
+    /// Remembers a release that the user does not want to be told about any more.
+    pub fn skip_update_version(&mut self, version: String) -> Result<(), PreferencesError> {
+        const MAX_VERSION_SIZE: usize = 100;
+        if version.len() > MAX_VERSION_SIZE || UpdateManager::parse_version(&version).is_err() {
+            return Err(PreferencesError::Validation(
+                "Only a version like 1.2.3 can be skipped".to_string(),
+            ));
+        }
+        self.save_and_use(Preferences {
+            skipped_update_version: Some(version),
+            ..self.preferences.clone()
+        })
     }
 
     /// Saves current preferences to disk.
@@ -173,6 +197,26 @@ mod tests {
 
         let loaded = PreferencesManager::load(&path).unwrap();
         assert_eq!(*mgr.get(), loaded);
+    }
+
+    /// The version comes from the network by way of the window.
+    #[test]
+    fn test_only_a_version_can_be_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut mgr = PreferencesManager::new(tmp.path().join("prefs.json")).unwrap();
+        let too_long = format!("1.2.3-{}", "x".repeat(1_000));
+        for version in ["", "latest", "1.2", "<b>1.2.3</b>", too_long.as_str()] {
+            let result = mgr.skip_update_version(version.to_string());
+            assert!(
+                matches!(result, Err(PreferencesError::Validation(_))),
+                "{version:?}: {result:?}"
+            );
+        }
+        assert_eq!(mgr.get().skipped_update_version, None);
+        for version in ["1.2.3", "v1.2.3", "1.2.3-beta.1"] {
+            mgr.skip_update_version(version.to_string()).unwrap();
+            assert_eq!(mgr.get().skipped_update_version.as_deref(), Some(version));
+        }
     }
 
     #[test]
@@ -475,6 +519,7 @@ mod tests {
             max_backups: 25,
             auto_check_updates: false,
             excluded_apps: vec!["1password".to_string(), "keepass".to_string()],
+            skipped_update_version: Some("9.9.9".to_string()),
         };
         mgr.update(custom.clone()).unwrap();
 
@@ -637,6 +682,7 @@ mod tests {
             max_backups: 50,
             auto_check_updates: false,
             excluded_apps: vec!["app1".to_string()],
+            skipped_update_version: Some("9.9.9".to_string()),
         };
         mgr.update(custom).unwrap();
 

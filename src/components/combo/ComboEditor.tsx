@@ -6,6 +6,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import * as Select from "@radix-ui/react-select";
 import { X, ChevronDown, Check } from "lucide-react";
 import { useGroupStore } from "../../stores/groupStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
+import { useReturnFocus } from "../../hooks/useReturnFocus";
 import { createComboSchema } from "../../lib/schemas";
 import { getErrorMessage } from "../../lib/errors";
 import { getKeywordWarning } from "../../lib/tauri";
@@ -24,35 +26,71 @@ interface ComboEditorProps {
 
 type ComboFormData = z.infer<typeof createComboSchema>;
 
+/** Where a new combo belongs: in the group that is selected in the sidebar */
+function getInitialGroupId(): string {
+  const { groups, selectedGroupId } = useGroupStore.getState();
+  const group =
+    groups.find(({ id }) => id === selectedGroupId) ??
+    groups.find(({ isDefault }) => isDefault) ??
+    groups[0];
+  return group?.id ?? "";
+}
+
+function getInitialValues(combo: Combo | undefined): ComboFormData {
+  if (combo) {
+    const { name, description, keyword, snippet, groupId } = combo;
+    const { matchingMode, caseSensitive, enabled } = combo;
+    return {
+      name,
+      description,
+      keyword,
+      snippet,
+      groupId,
+      matchingMode,
+      caseSensitive,
+      enabled,
+    };
+  }
+  const { preferences } = usePreferencesStore.getState();
+  return {
+    name: "",
+    description: "",
+    keyword: "",
+    snippet: "",
+    groupId: getInitialGroupId(),
+    matchingMode: preferences?.defaultMatchingMode ?? "strict",
+    caseSensitive: preferences?.defaultCaseSensitive ?? false,
+    enabled: true,
+  };
+}
+
 export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps) {
-  const { groups } = useGroupStore();
+  const groups = useGroupStore((state) => state.groups);
+  const returnFocus = useReturnFocus(open);
   const snippetRef = useRef<HTMLTextAreaElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [keywordWarning, setKeywordWarning] = useState<string | null>(null);
-  const defaultGroupId = (groups.find((group) => group.isDefault) ?? groups[0])?.id || "";
 
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isSubmitted },
     reset,
+    getValues,
     setValue,
     watch,
   } = useForm<ComboFormData>({
     resolver: zodResolver(createComboSchema),
-    defaultValues: {
-      name: "",
-      description: "",
-      keyword: "",
-      snippet: "",
-      groupId: defaultGroupId,
-      matchingMode: "strict",
-      caseSensitive: false,
-      enabled: true,
-    },
+    defaultValues: getInitialValues(combo),
   });
+  // The fields that `register` handles are checked again like this by themselves.
+  const change = (field: "snippet" | "groupId", value: string) =>
+    setValue(field, value, { shouldDirty: true, shouldValidate: isSubmitted });
   const keyword = watch("keyword");
+  /** Lets a screen reader read the message below a field together with the field */
+  const messageProps = (field: keyof ComboFormData) =>
+    errors[field] ? { "aria-invalid": true, "aria-describedby": `${field}-error` } : undefined;
 
   // The backend knows which keywords can be typed. An older answer must not
   // replace a newer one.
@@ -68,35 +106,21 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
     };
   }, [open, keyword]);
 
-  // Reset form when combo or open changes
+  // Only when the dialog opens: anything else would discard what has been typed.
   useEffect(() => {
     if (open) {
       setSaveError(null);
-      if (combo) {
-        reset({
-          name: combo.name,
-          description: combo.description,
-          keyword: combo.keyword,
-          snippet: combo.snippet,
-          groupId: combo.groupId,
-          matchingMode: combo.matchingMode,
-          caseSensitive: combo.caseSensitive,
-          enabled: combo.enabled,
-        });
-      } else {
-        reset({
-          name: "",
-          description: "",
-          keyword: "",
-          snippet: "",
-          groupId: defaultGroupId,
-          matchingMode: "strict",
-          caseSensitive: false,
-          enabled: true,
-        });
-      }
+      reset(getInitialValues(combo));
     }
-  }, [open, combo, reset, defaultGroupId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, combo?.id, reset]);
+
+  // The groups may be loaded after the dialog opened, and the chosen one may vanish.
+  useEffect(() => {
+    if (open && !groups.some(({ id }) => id === getValues("groupId"))) {
+      setValue("groupId", getInitialGroupId());
+    }
+  }, [open, groups, getValues, setValue]);
 
   const onSubmit = async (data: ComboFormData) => {
     setSubmitting(true);
@@ -110,6 +134,11 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
     }
   };
 
+  // The end of saving would close whatever editor has been opened in the meantime.
+  const handleCancel = () => {
+    if (!submitting) onCancel();
+  };
+
   // Insert variable at cursor position in the snippet editor
   const insertVariable = (variable: string) => {
     if (!snippetRef.current) return;
@@ -120,7 +149,7 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
     const currentValue = watch("snippet");
     const newValue = currentValue.substring(0, start) + variable + currentValue.substring(end);
 
-    setValue("snippet", newValue);
+    change("snippet", newValue);
 
     // Set cursor after inserted variable
     setTimeout(() => {
@@ -132,16 +161,19 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
   if (!open) return null;
 
   return (
-    <Dialog.Root open={open} onOpenChange={(isOpen) => !isOpen && onCancel()}>
+    <Dialog.Root open={open} onOpenChange={(isOpen) => !isOpen && handleCancel()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-white dark:bg-gray-800 rounded-lg shadow-xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Content
+          onCloseAutoFocus={returnFocus}
+          className="fixed z-50 top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-white dark:bg-gray-800 rounded-lg shadow-xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto"
+        >
           <div className="flex items-center justify-between mb-4">
             <Dialog.Title className="text-2xl font-bold text-gray-900 dark:text-gray-100">
               {combo ? "Edit Combo" : "Create Combo"}
             </Dialog.Title>
             <button
-              onClick={onCancel}
+              onClick={handleCancel}
               className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
               aria-label="Close"
             >
@@ -159,16 +191,21 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
                 htmlFor="name"
                 className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
               >
-                Name *
+                Name
               </label>
               <input
                 id="name"
                 type="text"
                 {...register("name")}
+                {...messageProps("name")}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 placeholder="e.g., Email Signature"
               />
-              {errors.name && <p className="text-red-500 text-sm mt-1">{errors.name.message}</p>}
+              {errors.name && (
+                <p id="name-error" className="text-red-500 text-sm mt-1">
+                  {errors.name.message}
+                </p>
+              )}
             </div>
 
             {/* Description */}
@@ -183,9 +220,15 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
                 id="description"
                 type="text"
                 {...register("description")}
+                {...messageProps("description")}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 placeholder="Optional description"
               />
+              {errors.description && (
+                <p id="description-error" className="text-red-500 text-sm mt-1">
+                  {errors.description.message}
+                </p>
+              )}
             </div>
 
             {/* Keyword */}
@@ -200,11 +243,14 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
                 id="keyword"
                 type="text"
                 {...register("keyword")}
+                {...messageProps("keyword")}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
                 placeholder="e.g., sig (no spaces)"
               />
               {errors.keyword && (
-                <p className="text-red-500 text-sm mt-1">{errors.keyword.message}</p>
+                <p id="keyword-error" className="text-red-500 text-sm mt-1">
+                  {errors.keyword.message}
+                </p>
               )}
               {!errors.keyword && keywordWarning && (
                 <p role="status" className="text-yellow-700 dark:text-yellow-400 text-sm mt-1">
@@ -228,13 +274,16 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
                 id="snippet"
                 ref={snippetRef}
                 value={watch("snippet")}
-                onChange={(value) => setValue("snippet", value)}
+                onChange={(value) => change("snippet", value)}
                 placeholder="The text to expand..."
                 rows={6}
+                {...messageProps("snippet")}
                 className="w-full"
               />
               {errors.snippet && (
-                <p className="text-red-500 text-sm mt-1">{errors.snippet.message}</p>
+                <p id="snippet-error" className="text-red-500 text-sm mt-1">
+                  {errors.snippet.message}
+                </p>
               )}
             </div>
 
@@ -248,12 +297,13 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
               </label>
               <Select.Root
                 value={watch("groupId")}
-                onValueChange={(value) => setValue("groupId", value)}
+                onValueChange={(value) => change("groupId", value)}
               >
                 <Select.Trigger
                   id="group"
                   className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-between"
                   aria-label="Group"
+                  {...messageProps("groupId")}
                 >
                   <Select.Value />
                   <Select.Icon>
@@ -261,13 +311,13 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
                   </Select.Icon>
                 </Select.Trigger>
                 <Select.Portal>
-                  <Select.Content className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg">
+                  <Select.Content className="z-50 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg">
                     <Select.Viewport className="p-1">
                       {groups.map((group) => (
                         <Select.Item
                           key={group.id}
                           value={group.id}
-                          className="px-3 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded cursor-pointer flex items-center justify-between dark:text-gray-100"
+                          className="px-3 py-2 outline-none data-[highlighted]:bg-gray-100 dark:data-[highlighted]:bg-gray-700 rounded cursor-pointer flex items-center justify-between dark:text-gray-100"
                         >
                           <Select.ItemText>{group.name}</Select.ItemText>
                           <Select.ItemIndicator>
@@ -279,13 +329,21 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
                   </Select.Content>
                 </Select.Portal>
               </Select.Root>
+              {errors.groupId && (
+                <p id="groupId-error" className="text-red-500 text-sm mt-1">
+                  {errors.groupId.message}
+                </p>
+              )}
             </div>
 
             {/* Matching Mode */}
-            <div>
-              <label className="block text-sm font-medium mb-2 text-gray-900 dark:text-gray-100">
+            <div role="radiogroup" aria-labelledby="matching-mode-label">
+              <span
+                id="matching-mode-label"
+                className="block text-sm font-medium mb-2 text-gray-900 dark:text-gray-100"
+              >
                 Matching Mode *
-              </label>
+              </span>
               <div className="space-y-2">
                 <label className="flex items-center gap-2">
                   <input
@@ -334,8 +392,9 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
             <div className="flex justify-end gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
               <button
                 type="button"
-                onClick={onCancel}
-                className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-900 dark:text-gray-100"
+                onClick={handleCancel}
+                disabled={submitting}
+                className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-900 dark:text-gray-100 disabled:opacity-50"
               >
                 Cancel
               </button>

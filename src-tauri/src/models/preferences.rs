@@ -67,6 +67,8 @@ pub struct Preferences {
     pub max_backups: u32,
     pub auto_check_updates: bool,
     pub excluded_apps: Vec<String>,
+    /// The release that the user does not want to be told about any more.
+    pub skipped_update_version: Option<String>,
 }
 
 impl Default for Preferences {
@@ -95,6 +97,7 @@ impl Preferences {
             max_backups: 10,
             auto_check_updates: true,
             excluded_apps: Vec::new(),
+            skipped_update_version: None,
         }
     }
 }

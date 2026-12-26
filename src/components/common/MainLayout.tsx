@@ -77,7 +77,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [isResizing, sidebarWidth]);
+  }, [isResizing]);
 
   return (
     <div className="flex h-screen flex-col bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100">

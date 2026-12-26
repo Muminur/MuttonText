@@ -51,7 +51,9 @@ pub fn update_preferences(
     state: State<'_, PreferencesState>,
     engine_state: State<'_, EngineState>,
 ) -> Result<(), CommandError> {
-    state.change(&engine_state, |manager| manager.update(preferences))?;
+    state.change(&engine_state, |manager| {
+        manager.update_settings(preferences)
+    })?;
     sync_autostart(&app, &get_preferences(state)?);
     Ok(())
 }

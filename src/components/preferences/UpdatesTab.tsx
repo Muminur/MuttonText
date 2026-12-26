@@ -2,29 +2,25 @@ import React, { useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import type { Preferences, VersionInfo } from "@/lib/types";
 import * as api from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
+import { gitHubReleaseSchema } from "@/lib/schemas";
+import { isMacOS } from "@/lib/utils";
+import { CheckboxField } from "./CheckboxField";
+import type { z } from "zod";
 
 interface UpdatesTabProps {
   preferences: Preferences;
   onChange: (prefs: Preferences) => void;
 }
 
-interface ReleaseAsset {
-  name: string;
-  browser_download_url: string;
-}
+type ReleaseAsset = z.infer<typeof gitHubReleaseSchema>["assets"][number];
 
-interface GitHubRelease {
-  tag_name: string;
-  name: string;
-  body: string;
-  published_at: string;
-  html_url: string;
-  assets: ReleaseAsset[];
-}
+/** Only the first lines are shown; the rest is on the page of the release */
+const MAX_NOTES_LENGTH = 2_000;
 
 function getPlatformAsset(assets: ReleaseAsset[]): ReleaseAsset | undefined {
   const ua = navigator.userAgent.toLowerCase();
-  if (ua.includes("mac")) return assets.find((a) => a.name.endsWith(".dmg"));
+  if (isMacOS()) return assets.find((a) => a.name.endsWith(".dmg"));
   if (ua.includes("win"))
     return assets.find((a) => a.name.endsWith(".exe") || a.name.endsWith(".msi"));
   // Linux: prefer AppImage, then deb
@@ -39,6 +35,9 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
   const [releaseUrl, setReleaseUrl] = useState<string>("");
   const [downloadUrl, setDownloadUrl] = useState<string>("");
   const [message, setMessage] = useState<string | null>(null);
+  /** A new version that the user does not want to hear about */
+  const [skipped, setSkipped] = useState<VersionInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [currentVersion, setCurrentVersion] = useState<string>("");
 
   const update = (partial: Partial<Preferences>) => {
@@ -54,6 +53,8 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
   const handleCheckUpdates = async () => {
     setChecking(true);
     setMessage(null);
+    setSkipped(null);
+    setError(null);
     setUpdateAvailable(null);
     try {
       const response = await fetch(
@@ -62,45 +63,61 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
       );
       if (!response.ok) throw new Error(`GitHub API returned ${response.status}`);
 
-      const release: GitHubRelease = await response.json();
+      const answer = gitHubReleaseSchema.safeParse(await response.json());
+      if (!answer.success) throw new Error("GitHub sent an unexpected answer");
+      const release = answer.data;
       const version = release.tag_name.replace(/^v/, "");
 
       const versionInfo: VersionInfo = {
         version,
         releaseUrl: release.html_url,
-        releaseNotes: release.body || "",
+        releaseNotes: (release.body ?? "").slice(0, MAX_NOTES_LENGTH),
         publishedAt: release.published_at,
       };
 
-      const isNewer = await api.checkForUpdates(versionInfo);
-      if (isNewer) {
+      setReleaseUrl(release.html_url);
+      const asset = getPlatformAsset(release.assets);
+      setDownloadUrl(asset?.browser_download_url || release.html_url);
+
+      const status = await api.checkForUpdates(versionInfo);
+      if (status === "available") {
         setUpdateAvailable(versionInfo);
-        setReleaseUrl(release.html_url);
-        const asset = getPlatformAsset(release.assets);
-        setDownloadUrl(asset?.browser_download_url || release.html_url);
+      } else if (status === "skipped") {
+        setSkipped(versionInfo);
       } else {
         setMessage("You are running the latest version.");
       }
     } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? `Update check failed: ${error.message}`
-          : "Failed to check for updates.",
-      );
+      setError(`Update check failed: ${getErrorMessage(error)}`);
     } finally {
       setChecking(false);
     }
   };
 
-  const handleDownload = () => {
-    api.openUrl(downloadUrl || releaseUrl);
+  const handleOpen = async (url: string) => {
+    setError(null);
+    try {
+      await api.openGitHubUrl(url);
+    } catch (error) {
+      setError(`${url} could not be opened: ${getErrorMessage(error)}`);
+    }
   };
 
   const handleSkip = async () => {
     if (!updateAvailable) return;
-    await api.skipUpdateVersion(updateAvailable.version);
-    setUpdateAvailable(null);
-    setMessage("Version skipped. You will not be notified about this release again.");
+    setError(null);
+    try {
+      await api.skipUpdateVersion(updateAvailable.version);
+      setSkipped(updateAvailable);
+      setUpdateAvailable(null);
+    } catch (error) {
+      setError(getErrorMessage(error));
+    }
+  };
+
+  const handleShowSkipped = () => {
+    setUpdateAvailable(skipped);
+    setSkipped(null);
   };
 
   return (
@@ -108,22 +125,13 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
       <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">Updates</h3>
 
       <div className="space-y-4">
-        <label className="flex items-center gap-3">
-          <input
-            type="checkbox"
-            checked={preferences.autoCheckUpdates}
-            onChange={(e) => update({ autoCheckUpdates: e.target.checked })}
-            className="h-4 w-4 rounded border-gray-300 text-blue-600"
-          />
-          <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Automatically check for updates
-            </span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Check for new versions when the app starts
-            </p>
-          </div>
-        </label>
+        <CheckboxField
+          label="Automatically check for updates"
+          description="Check for new versions when the app starts."
+          checked={preferences.autoCheckUpdates}
+          onChange={(autoCheckUpdates) => update({ autoCheckUpdates })}
+          unavailable
+        />
 
         <div>
           <button
@@ -135,7 +143,29 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
           </button>
         </div>
 
-        {message && <p className="text-sm text-gray-600 dark:text-gray-400">{message}</p>}
+        {message && (
+          <p role="status" className="text-sm text-gray-600 dark:text-gray-400">
+            {message}
+          </p>
+        )}
+
+        {skipped && (
+          <div className="flex items-center gap-3 text-sm text-gray-600 dark:text-gray-400">
+            <p role="status">You skipped version {skipped.version}.</p>
+            <button
+              onClick={handleShowSkipped}
+              className="text-blue-600 underline hover:text-blue-700 dark:text-blue-400"
+            >
+              Show it anyway
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <p role="alert" className="break-words text-sm text-red-500">
+            {error}
+          </p>
+        )}
 
         {updateAvailable && (
           <div className="rounded border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/30 p-4 space-y-3">
@@ -151,13 +181,13 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
             </div>
             <div className="flex gap-2">
               <button
-                onClick={handleDownload}
+                onClick={() => handleOpen(downloadUrl)}
                 className="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700"
               >
                 Download Update
               </button>
               <button
-                onClick={() => api.openUrl(releaseUrl)}
+                onClick={() => handleOpen(releaseUrl)}
                 className="rounded border border-blue-300 dark:border-blue-600 px-3 py-1.5 text-sm text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/50"
               >
                 View Release Notes

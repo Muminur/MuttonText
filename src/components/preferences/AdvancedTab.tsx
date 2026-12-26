@@ -1,10 +1,27 @@
 import React, { useEffect, useState } from "react";
 import { getEngineStatus } from "@/lib/tauri";
-import type { Preferences } from "@/lib/types";
+import type { PasteMethod, Preferences } from "@/lib/types";
+import { isMacOS } from "@/lib/utils";
 
 interface AdvancedTabProps {
   preferences: Preferences;
   onChange: (prefs: Preferences) => void;
+}
+
+/** What the values do, see `substitution.rs`. On each system, two of them do the same. */
+function getPasteMethods(selected: PasteMethod): { value: PasteMethod; label: string }[] {
+  const mac = isMacOS();
+  const methods: { value: PasteMethod; label: string }[] = [
+    { value: "clipboard", label: `Paste from the clipboard (${mac ? "Cmd" : "Ctrl"}+V)` },
+    { value: "simulateKeystrokes", label: `Type the text (${mac ? "key presses" : "xdotool"})` },
+  ];
+  if (selected === "xdotoolType") {
+    methods.push({
+      value: "xdotoolType",
+      label: mac ? "AppleScript (same as the clipboard)" : "xdotool (same as typing)",
+    });
+  }
+  return methods;
 }
 
 export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange }) => {
@@ -50,26 +67,31 @@ export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange 
 
       <div className="space-y-4">
         <div className="space-y-2">
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          <label
+            htmlFor="paste-method"
+            className="block text-sm font-medium text-gray-700 dark:text-gray-300"
+          >
             Paste method
           </label>
           <select
+            id="paste-method"
+            aria-describedby="paste-method-note"
             value={preferences.pasteMethod}
-            onChange={(e) =>
-              update({
-                pasteMethod: e.target.value as "clipboard" | "simulateKeystrokes" | "xdotoolType",
-              })
-            }
-            className="block w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            onChange={(e) => update({ pasteMethod: e.target.value as PasteMethod })}
+            className="block w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm focus:border-blue-500"
           >
-            <option value="simulateKeystrokes">Simulate keystrokes (recommended)</option>
-            <option value="clipboard">Clipboard (Cmd+V / Ctrl+V)</option>
-            <option value="xdotoolType">AppleScript paste (System Events)</option>
+            {getPasteMethods(preferences.pasteMethod).map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
           </select>
-          <p className="text-xs text-gray-500 dark:text-gray-400">
-            How expanded text is inserted. Simulate keystrokes types each character individually.
-            Clipboard copies the snippet and pastes via Cmd+V. AppleScript uses System Events as an
-            alternative paste mechanism.
+          <p id="paste-method-note" className="text-xs text-gray-500 dark:text-gray-400">
+            How expanded text is inserted. Pasting uses the clipboard for a moment and then puts
+            back what you had copied. Typing is slower,{" "}
+            {isMacOS()
+              ? "and some applications treat a line break like the Enter key."
+              : "sends every line break as the Enter key, and can produce wrong characters that your keyboard layout does not have."}
           </p>
         </div>
 
@@ -116,6 +138,7 @@ export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange 
                   <span>{app}</span>
                   <button
                     onClick={() => handleRemoveApp(app)}
+                    aria-label={`Remove ${app}`}
                     className="text-red-500 hover:text-red-700"
                   >
                     Remove

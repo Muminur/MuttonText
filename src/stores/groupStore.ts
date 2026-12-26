@@ -11,6 +11,7 @@ interface GroupState {
   groups: Group[];
   selectedGroupId: string | null;
   loading: boolean;
+  /** Why the groups could not be loaded; shown in the sidebar */
   error: string | null;
 
   // Actions
@@ -20,7 +21,7 @@ interface GroupState {
   updateGroup: (id: string, input: UpdateGroupInput) => Promise<Group>;
   deleteGroup: (id: string) => Promise<void>;
   toggleGroup: (id: string) => Promise<boolean>;
-  reorderGroups: (groups: Group[]) => void;
+  reorderGroups: (groups: Group[]) => Promise<void>;
 }
 
 /** Shows a message above the combo list, because the sidebar has no place for it. */
@@ -30,7 +31,7 @@ const setActionError = (message: string | null) => useComboStore.getState().setA
 const reloadLibrary = () =>
   Promise.all([useGroupStore.getState().loadGroups(), useComboStore.getState().loadCombos()]);
 
-export const useGroupStore = create<GroupState>((set) => ({
+export const useGroupStore = create<GroupState>((set, get) => ({
   // Initial state
   groups: [],
   selectedGroupId: null,
@@ -53,39 +54,26 @@ export const useGroupStore = create<GroupState>((set) => ({
     set({ selectedGroupId: id });
   },
 
-  // Create a new group
+  // Create a new group. The dialog that called this shows the error.
   createGroup: async (input) => {
-    set({ error: null });
-    try {
-      const newGroup = await api.createGroup(input);
-      set((state) => ({
-        groups: [...state.groups, newGroup],
-      }));
-      return newGroup;
-    } catch (error) {
-      set({ error: getErrorMessage(error) });
-      throw error;
-    }
+    const newGroup = await api.createGroup(input);
+    set((state) => ({
+      groups: [...state.groups, newGroup],
+    }));
+    return newGroup;
   },
 
-  // Update an existing group
+  // Update an existing group. The dialog that called this shows the error.
   updateGroup: async (id, input) => {
-    set({ error: null });
-    try {
-      const updatedGroup = await api.updateGroup(id, input);
-      set((state) => ({
-        groups: state.groups.map((group) => (group.id === id ? updatedGroup : group)),
-      }));
-      return updatedGroup;
-    } catch (error) {
-      set({ error: getErrorMessage(error) });
-      throw error;
-    }
+    const updatedGroup = await api.updateGroup(id, input);
+    set((state) => ({
+      groups: state.groups.map((group) => (group.id === id ? updatedGroup : group)),
+    }));
+    return updatedGroup;
   },
 
   // Delete a group; its combos move to the default group
   deleteGroup: async (id) => {
-    set({ error: null });
     setActionError(null);
     try {
       await api.deleteGroup(id);
@@ -95,7 +83,6 @@ export const useGroupStore = create<GroupState>((set) => ({
       }));
       await reloadLibrary();
     } catch (error) {
-      set({ error: getErrorMessage(error) });
       setActionError(getErrorMessage(error));
       throw error;
     }
@@ -103,7 +90,6 @@ export const useGroupStore = create<GroupState>((set) => ({
 
   // Toggle a group's enabled state
   toggleGroup: async (id) => {
-    set({ error: null });
     setActionError(null);
     try {
       const newEnabledState = await api.toggleGroup(id);
@@ -115,14 +101,23 @@ export const useGroupStore = create<GroupState>((set) => ({
       await reloadLibrary();
       return newEnabledState;
     } catch (error) {
-      set({ error: getErrorMessage(error) });
       setActionError(getErrorMessage(error));
       throw error;
     }
   },
 
-  // Reorder groups (local state update only - persistence can be added later)
-  reorderGroups: (groups) => {
+  // Save a new order of the groups
+  reorderGroups: async (groups) => {
+    setActionError(null);
+    // Without waiting, or the row would jump back until the backend has answered
     set({ groups });
+    try {
+      await api.reorderGroups(groups.map((group) => group.id));
+    } catch (error) {
+      setActionError(getErrorMessage(error));
+      // The order from before may be outdated by now, for example by another change.
+      await get().loadGroups();
+      throw error;
+    }
   },
 }));

@@ -228,6 +228,7 @@ impl Default for MacOSKeyboardHook {
 }
 
 impl KeyboardHook for MacOSKeyboardHook {
+    #[rustfmt::skip]
     fn start(
         &mut self,
         callback: Box<dyn Fn(KeyEvent) + Send + Sync>,
@@ -465,12 +466,6 @@ impl KeyboardHook for MacOSKeyboardHook {
                                 meta: (flags & K_CG_EVENT_FLAG_MASK_COMMAND) != 0,
                                 shift: (flags & K_CG_EVENT_FLAG_MASK_SHIFT) != 0,
                             };
-
-                            tracing::debug!(
-                                "CGEventTap event: {:?} (keycode={}, type={:?}, mods=ctrl:{} alt:{} meta:{} shift:{})",
-                                key, keycode, key_event_type,
-                                modifiers.ctrl, modifiers.alt, modifiers.meta, modifiers.shift
-                            );
 
                             let ke = KeyEvent::new(key, key_event_type, modifiers);
                             (ctx.callback)(ke);
@@ -829,13 +824,6 @@ unsafe extern "C" fn hid_input_value_callback(
     }
 
     if let Some(key) = hid_usage_to_key(usage) {
-        tracing::debug!(
-            "HID event: {:?} (usage=0x{:02X}, type={:?})",
-            key,
-            usage,
-            event_type
-        );
-
         let modifiers = Modifiers {
             ctrl: ctx.ctrl_down.load(Ordering::SeqCst),
             shift: ctx.shift_down.load(Ordering::SeqCst),

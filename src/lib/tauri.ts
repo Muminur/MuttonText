@@ -1,20 +1,22 @@
 // Tauri IPC wrapper functions for invoking Rust backend commands
 import { invoke } from "@tauri-apps/api/core";
-import { openUrl as _openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   Combo,
+  RefusedCombo,
   Group,
   Preferences,
   CreateComboInput,
   UpdateComboInput,
   CreateGroupInput,
   UpdateGroupInput,
-  TrayState,
+  ExportFormat,
   ImportResult,
   ImportPreview,
   BackupInfo,
   RestoreResult,
   VersionInfo,
+  UpdateStatus,
   EngineStatus,
 } from "./types";
 
@@ -56,7 +58,17 @@ export async function createCombo(input: CreateComboInput): Promise<Combo> {
  * Update an existing combo
  */
 export async function updateCombo(id: string, input: UpdateComboInput): Promise<Combo> {
-  return invoke("update_combo", { id, ...input });
+  return invoke("update_combo", {
+    id,
+    name: input.name,
+    description: input.description,
+    keyword: input.keyword,
+    snippet: input.snippet,
+    groupId: input.groupId,
+    matchingMode: input.matchingMode,
+    caseSensitive: input.caseSensitive,
+    enabled: input.enabled,
+  });
 }
 
 /**
@@ -90,6 +102,15 @@ export async function toggleCombo(id: string): Promise<boolean> {
 }
 
 /**
+ * Enable or disable several combos at once
+ * Returns those that could not be enabled, for example because another enabled
+ * combo has the same keyword; the others are changed all the same
+ */
+export async function setCombosEnabled(ids: string[], enabled: boolean): Promise<RefusedCombo[]> {
+  return invoke("set_combos_enabled", { ids, enabled });
+}
+
+/**
  * Get the reason why typing a keyword would never expand it, or null. Such a
  * keyword can still be saved.
  */
@@ -109,13 +130,6 @@ export async function getAllGroups(): Promise<Group[]> {
 }
 
 /**
- * Get a single group by ID
- */
-export async function getGroup(id: string): Promise<Group | null> {
-  return invoke("get_group", { id });
-}
-
-/**
  * Create a new group
  */
 export async function createGroup(input: CreateGroupInput): Promise<Group> {
@@ -130,7 +144,12 @@ export async function createGroup(input: CreateGroupInput): Promise<Group> {
  * Update an existing group
  */
 export async function updateGroup(id: string, input: UpdateGroupInput): Promise<Group> {
-  return invoke("update_group", { id, ...input });
+  return invoke("update_group", {
+    id,
+    name: input.name,
+    description: input.description,
+    enabled: input.enabled,
+  });
 }
 
 /**
@@ -148,6 +167,13 @@ export async function toggleGroup(id: string): Promise<boolean> {
   return invoke("toggle_group", { id });
 }
 
+/**
+ * Save the order of the groups. The IDs of all groups have to be given.
+ */
+export async function reorderGroups(ids: string[]): Promise<void> {
+  return invoke("reorder_groups", { ids });
+}
+
 // ========================================
 // Picker Operations
 // ========================================
@@ -157,13 +183,6 @@ export async function toggleGroup(id: string): Promise<boolean> {
  */
 export async function searchCombos(query: string): Promise<Combo[]> {
   return invoke("search_combos", { query });
-}
-
-/**
- * Open the picker window
- */
-export async function openPicker(): Promise<void> {
-  return invoke("open_picker_window");
 }
 
 /**
@@ -190,6 +209,21 @@ export async function getStartupWarnings(): Promise<string[]> {
  */
 export async function getEngineStatus(): Promise<EngineStatus> {
   return invoke("get_engine_status");
+}
+
+/**
+ * Get whether the app may watch the keyboard; always true where the system does
+ * not ask for this permission
+ */
+export async function checkAccessibility(): Promise<boolean> {
+  return invoke("check_accessibility");
+}
+
+/**
+ * Ask the user for the permission to watch the keyboard (macOS)
+ */
+export async function requestAccessibility(): Promise<void> {
+  return invoke("request_accessibility");
 }
 
 // ========================================
@@ -224,18 +258,6 @@ export async function removeExcludedApp(app: string): Promise<boolean> {
 }
 
 // ========================================
-// Tray Operations
-// ========================================
-
-export async function getTrayState(): Promise<TrayState> {
-  return invoke("get_tray_state");
-}
-
-export async function setTrayEnabled(enabled: boolean): Promise<void> {
-  return invoke("set_tray_enabled", { enabled });
-}
-
-// ========================================
 // Import/Export Operations
 // ========================================
 
@@ -251,8 +273,11 @@ export async function previewImport(content: string): Promise<ImportPreview> {
   return invoke("preview_import", { content });
 }
 
-export async function exportCombos(format: string): Promise<string> {
-  return invoke("export_combos", { format });
+/**
+ * Write all combos to a new file in the downloads folder and return its path
+ */
+export async function exportCombosToFile(format: ExportFormat): Promise<string> {
+  return invoke("export_combos_to_file", { format });
 }
 
 // ========================================
@@ -279,10 +304,16 @@ export async function deleteBackup(backupId: string): Promise<void> {
 // Update Operations
 // ========================================
 
-export async function checkForUpdates(latest: VersionInfo): Promise<boolean> {
+/**
+ * Compare the latest release with the running version
+ */
+export async function checkForUpdates(latest: VersionInfo): Promise<UpdateStatus> {
   return invoke("check_for_updates", { latest });
 }
 
+/**
+ * Do not report a version as an update any more, also after a restart
+ */
 export async function skipUpdateVersion(version: string): Promise<void> {
   return invoke("skip_update_version", { version });
 }
@@ -291,6 +322,17 @@ export async function skipUpdateVersion(version: string): Promise<void> {
 // Shell / URL Operations
 // ========================================
 
-export async function openUrl(url: string): Promise<void> {
-  return _openUrl(url);
+/**
+ * Open a page of GitHub in the browser. The addresses of a release come from the
+ * network, and the system would start a program for some other kinds of address.
+ */
+export async function openGitHubUrl(url: string): Promise<void> {
+  let origin: string | undefined;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    // Not an address at all
+  }
+  if (origin !== "https://github.com") throw new Error("it is not a page on GitHub");
+  return openUrl(url);
 }

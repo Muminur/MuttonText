@@ -308,7 +308,8 @@ impl Evaluation<'_, '_> {
         }
         match self.append_value(variable) {
             Err(e) if !e.is_fatal() => {
-                tracing::warn!("'{}' is inserted as it is: {}", variable.source, e);
+                // The error contains a part of the snippet, which may be private.
+                tracing::warn!("A variable cannot be evaluated and is inserted as it is");
                 self.append(variable.source)
             }
             result => result,
