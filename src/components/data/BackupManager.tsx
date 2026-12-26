@@ -201,7 +201,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose, o
             role="alert"
             className="mt-3 rounded border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 p-2"
           >
-            <p className="text-xs text-red-700 dark:text-red-400">{error}</p>
+            <p className="break-words text-xs text-red-700 dark:text-red-400">{error}</p>
           </div>
         )}
       </div>

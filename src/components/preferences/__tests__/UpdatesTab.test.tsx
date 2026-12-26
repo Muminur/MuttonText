@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { createDefaultPreferences } from "@/lib/utils";
+import capability from "../../../../src-tauri/capabilities/default.json";
 import { UpdatesTab } from "../UpdatesTab";
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn() }));
@@ -101,6 +102,33 @@ describe("UpdatesTab", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent("could not be opened");
     }
     expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  // Tauri refuses every address that does not match, see `contract_tests.rs`.
+  it("opens the page and the file of a release, which the capability allows", async () => {
+    const folder = "https://github.com/Muminur/MuttonText/releases/";
+    const scopes = capability.permissions.flatMap((p) => (typeof p === "string" ? [] : p.allow));
+    expect(scopes).toEqual([{ url: `${folder}*` }]);
+
+    const file = `${folder}download/v9.9.9/MuttonText`;
+    const asset = (end: string) => ({ name: end, browser_download_url: `${file}${end}` });
+    answer = { ...release, assets: [".exe", ".dmg", ".AppImage"].map(asset) };
+    await check();
+    await screen.findByText("Version 9.9.9 is available");
+    await click("Download Update");
+    await click("View Release Notes");
+    const opened = vi.mocked(openUrl).mock.calls.map(([url]) => String(url));
+    expect(opened).toEqual([expect.stringContaining(file), page]);
+    expect(opened.every((url) => url.startsWith(folder))).toBe(true);
+  });
+
+  it("opens an address in the way in which the browser reads it", async () => {
+    // Tauri would compare it with the capability as it is written here.
+    answer = { ...release, html_url: `${page}/../../../../other/repository` };
+    await check();
+    await screen.findByText("Version 9.9.9 is available");
+    await click("View Release Notes");
+    expect(openUrl).toHaveBeenCalledWith("https://github.com/Muminur/other/repository");
   });
 
   it("shortens long release notes and shows them as text", async () => {

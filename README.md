@@ -21,14 +21,24 @@
 
 MuttonText is a desktop app that watches for keywords you define and replaces them with longer text: signatures, addresses, replies, code, anything you type often. A keyword and its text are called a **combo**. Combos live in plain JSON files on your computer.
 
-<!-- screenshots:placeholder -->
+<table>
+  <tr>
+    <td colspan="3" width="50%"><img src="docs/assets/screenshots/main-window.png" alt="The main window in the light theme: groups on the left, and a list of combos with their name, keyword, snippet and group"></td>
+    <td colspan="3" width="50%"><img src="docs/assets/screenshots/main-window-dark.png" alt="The same window in the dark theme"></td>
+  </tr>
+  <tr>
+    <td colspan="2" width="33%" valign="top"><img src="docs/assets/screenshots/combo-editor.png" alt="The combo editor with the Insert Variable menu open"><br><sub>Combo editor and variables</sub></td>
+    <td colspan="2" width="33%" valign="top"><img src="docs/assets/screenshots/preferences.png" alt="The Advanced tab of the preferences, with the paste method and a list of two excluded applications"><br><sub>Paste method and excluded apps</sub></td>
+    <td colspan="2" width="33%" valign="top"><img src="docs/assets/screenshots/backups.png" alt="The backup manager with four backups, their dates and sizes, and buttons to restore or delete each one"><br><sub>Backups</sub></td>
+  </tr>
+</table>
 
 ## Contents
 
 - [Features](#features)
 - [Quick start](#quick-start)
 - [Installation](#installation)
-- [Using MuttonText](#using-muttontext): [matching](#matching), [groups](#groups), [paste methods](#paste-methods), [excluded applications](#excluded-applications), [import and export](#import-and-export), [backups and recovery](#backups-and-recovery), [variables (next release)](#variables), [shortcuts](#shortcuts), [data folder](#data-folder)
+- [Using MuttonText](#using-muttontext): [matching](#matching), [variables](#variables), [groups](#groups), [paste methods](#paste-methods), [excluded applications](#excluded-applications), [import and export](#import-and-export), [backups and recovery](#backups-and-recovery), [keyboard and mouse](#keyboard-and-mouse), [data folder](#data-folder)
 - [How it works](#how-it-works)
 - [Platform support](#platform-support), [known limitations](#known-limitations) and [what is not yet available](#not-yet-available)
 - [Troubleshooting](#troubleshooting)
@@ -40,7 +50,7 @@ MuttonText is a desktop app that watches for keywords you define and replaces th
 <table>
   <tr>
     <td width="33%" valign="top"><b>⌨️ Keyword to snippet</b><br>The snippet appears as soon as you type the last character of its keyword. No trigger key is needed.</td>
-    <td width="33%" valign="top"><b>🧩 Variables (next release)</b><br>Insert the date, the time, your clipboard text or another combo with <code>#{...}</code>. <!-- next-release --></td>
+    <td width="33%" valign="top"><b>🧩 Variables</b><br>Insert the date, the time, your clipboard text or another combo with <code>#{...}</code>, and choose where the cursor ends up.</td>
     <td width="33%" valign="top"><b>🎯 Strict or loose matching</b><br>Choose for each combo: only when the keyword stands alone, or also at the end of a longer word.</td>
   </tr>
   <tr>
@@ -152,7 +162,37 @@ A combo expands on the last character of its keyword, so you do not type a space
 - A keyword needs at least two characters and no spaces. Use only **letters and digits**: MuttonText does not recognise other characters, so `;sig` never expands. The combo editor warns you about such keywords.
 - Avoid the beginnings of real words. The keyword `sig` would also expand while you type `signature`.
 - Two enabled combos cannot share a keyword. A duplicated combo therefore starts disabled.
+- If what you typed matches several combos, the longest keyword wins. With the loose keywords `ml` and `eml`, typing `eml` expands `eml`.
+- If you type on before the keyword is erased, the expansion is cancelled and your text stays as it is. On Linux, a mouse click does the same.
+- New combos start with the matching mode and case sensitivity you set in Preferences → Behavior.
 - To turn one combo off, right-click it and choose **Disable**. To pause them all, untick **Enable snippet expansion** in Preferences → Behavior.
+
+### Variables
+
+Variables are filled in each time a combo expands. Type them into the snippet, or pick them from **Insert Variable** in the combo editor.
+
+| Variable                           | Inserts                                                     | Example               |
+| ---------------------------------- | ----------------------------------------------------------- | --------------------- |
+| `#{date}`                          | Today's date                                                | `2026-03-14`          |
+| `#{time}`                          | The current time                                            | `09:26:53`            |
+| `#{dateTime}`                      | Date and time                                               | `2026-03-14 09:26:53` |
+| `#{dateTime:%d.%m.%Y %H:%M}`       | Date or time in your own format                             | `14.03.2026 09:26`    |
+| `#{dateTime:+1d}`                  | Date and time, shifted                                      | `2026-03-15 09:26:53` |
+| `#{dateTime:+1d:%Y-%m-%d}`         | Shifted, in your own format                                 | `2026-03-15`          |
+| `#{clipboard}`                     | The text on your clipboard, or nothing if it has no text    |                       |
+| `#{combo:mysig}`                   | The snippet of the combo `mysig`, with its variables        |                       |
+| `#{upper:mysig}`, `#{lower:mysig}` | The same, in upper or lower case                            |                       |
+| `#{cursor}`                        | Nothing; the text cursor is placed here after the expansion |                       |
+| `#{envVar:USER}`                   | An environment variable                                     | `alex`                |
+
+- **Names** are case-sensitive: `#{dateTime}` works, `#{datetime}` does not.
+- **Formats** use [strftime codes](https://docs.rs/chrono/latest/chrono/format/strftime/index.html) and may contain colons.
+- **Shifts** are a sign, a number and a unit: `s`, `m` (minutes), `h`, `d`, `w`, `M` (months) or `y`. For example, `-2h` or `+1w`.
+- **Other combos** are only inserted if they and their groups are enabled, up to 10 levels deep.
+- **The cursor** is moved with the <kbd>←</kbd> key. It stays at the end of the snippet if that would take more than 1,000 steps, or if the snippet has right-to-left text such as Arabic or Hebrew. Only the first `#{cursor}` counts.
+- **Environment variables** are limited to `HOME`, `USER`, `USERNAME`, `LANG`, `SHELL`, `TERM`, `PATH`, `COMPUTERNAME`, `HOSTNAME`, `OS`, `PROCESSOR_ARCHITECTURE`, `TMP`, `TEMP` and `TMPDIR`.
+- **To insert a variable's text itself,** put a backslash in front: `\#{date}` inserts `#{date}`. Anything MuttonText does not understand, such as `#{foo}`, stays as it is.
+- **Very large snippets:** with more than 1,000 variables or 1,000,000 bytes of text, the snippet is inserted without filling in anything.
 
 ### Groups
 
@@ -160,22 +200,31 @@ A combo expands only if both the combo **and its group** are enabled. Right-clic
 
 ### Paste methods
 
-If a snippet does not arrive correctly in some app, try another method in Preferences → Advanced.
+If a snippet does not arrive correctly in some app, try the other method in Preferences → Advanced.
 
-| Option in the app                     | On Linux                                                   | On macOS                                              |
-| ------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------- |
-| **Clipboard**                         | **Default.** Pastes, then restores your clipboard text     | Pastes, then restores your clipboard text             |
-| **Simulate keystrokes**               | Types the snippet with `xdotool type`; useful in terminals | **Default.** Types the snippet character by character |
-| **AppleScript paste (System Events)** | The same as **Simulate keystrokes**                        | Pastes, and leaves the snippet on your clipboard      |
+| System | Option in the app                     | What it does                                                        |
+| ------ | ------------------------------------- | ------------------------------------------------------------------- |
+| Linux  | **Paste from the clipboard (Ctrl+V)** | **Default.** Pastes the snippet, then puts back what you had copied |
+| Linux  | **Type the text (xdotool)**           | Types the snippet character by character; useful in terminals       |
+| macOS  | **Type the text (key presses)**       | **Default.** Types the snippet and leaves the clipboard alone       |
+| macOS  | **Paste from the clipboard (Cmd+V)**  | Pastes the snippet, then puts back what you had copied              |
+
+- **Typing:** a line break can act like the <kbd>Enter</kbd> key, which sends the message in many chat apps.
+- **Pasting:** text with its HTML formatting, images and copied files are put back afterwards. Other formats, such as RTF, are lost.
+- **If MuttonText cannot read what you had copied,** it types a short snippet instead of pasting it. A snippet with more than 1,000 characters or with line breaks or tabs is still pasted, and what you had copied is lost.
+
+If you once chose **xdotool** or **AppleScript** in an older version, that option stays in the list until you choose another one. On Linux it types the snippet, on macOS it pastes.
 
 ### Excluded applications
 
-On Linux with X11, combos do not expand in the apps you list under Preferences → Advanced. The list starts empty, so add your password manager yourself.
+On Linux with X11, combos do not expand in the apps you list under Preferences → Advanced. The list starts empty, so add your password manager yourself. Nothing ever expands in MuttonText's own window.
 
 An entry matches any app whose window class contains it, ignoring case. To find the class, run `xprop WM_CLASS`, click the window, and use the second value.
 
+MuttonText uses `xdotool` and `xprop` to find out which app is active. As long as there is an entry in the list and the active app cannot be determined, **nothing expands**, and a yellow banner tells you why. The `.deb` and `.rpm` packages install both programs. With the AppImage, install `xprop` yourself: it is in `x11-utils` on Debian and Ubuntu, and in `xprop` on Fedora.
+
 > [!WARNING]
-> Do not rely on this list to protect passwords. MuttonText needs `xdotool` and `/usr/bin/xprop` to find out which app is active, and **if it cannot, it expands anyway**. <!-- next-release --> `xprop` is in `x11-utils` on Debian and Ubuntu, and in `xprop` on Fedora. On macOS the list has no effect.
+> **On macOS the list has no effect:** combos expand in every app. On Linux it only stops expansions. MuttonText still reads the keys you press in an excluded app, so do not rely on the list to protect passwords.
 
 ### Import and export
 
@@ -191,7 +240,7 @@ Both are in the **File** menu.
 
 After a rename, `mysig2` cannot expand while `mysig` is enabled, because `mysig` expands before you can type the `2`. Give one of them a different keyword, or disable one.
 
-**Export** writes MuttonText JSON (all combos and groups), TextExpander CSV (keyword, snippet and name) or Cheatsheet CSV (group, keyword, name and description, without the snippets).
+**Export** writes MuttonText JSON (all combos and groups), TextExpander CSV (keyword, snippet and name) or Cheatsheet CSV (group, keyword, name and description, without the snippets). The file goes to your downloads folder, or to your home folder if you have none, and the dialog shows where it is. An existing file is never overwritten: the next export is called `muttontext-export-2`, and so on.
 
 ### Backups and recovery
 
@@ -199,51 +248,32 @@ A backup contains your combos, groups and preferences. Open **File → Backups�
 
 **Automatic backups** are on by default. MuttonText makes one at startup or after a change if the last backup is at least 24 hours old, and keeps the 10 newest backups. You can change both numbers, or turn automatic backups off, in Preferences → Data.
 
-**If a data file is damaged,** MuttonText still starts. It keeps the damaged file as `<name>.corrupt-<time>`, restores your library from the newest usable backup, and explains what happened in a yellow banner. Damaged preferences are reset to the defaults, including the list of excluded applications.
+**If a data file is damaged,** MuttonText still starts. It keeps the original as `<name>.corrupt-<time>` and explains in a yellow banner what happened. If only some entries are damaged, the others are kept. If the library cannot be read at all, it is restored from the newest usable backup. If the preferences cannot be read at all, they are reset to the defaults, and the list of excluded applications is empty.
 
-### Variables
+### Keyboard and mouse
 
-> [!NOTE]
-> **Coming in the next release.** The current version inserts `#{...}` exactly as you wrote it, although the combo editor already has an **Insert Variable** menu. This section describes what the next release will do. <!-- next-release -->
+In the list of combos or groups:
 
-| Variable                           | Inserts                                                           | Example               |
-| ---------------------------------- | ----------------------------------------------------------------- | --------------------- |
-| `#{date}`                          | Today's date                                                      | `2026-03-14`          |
-| `#{time}`                          | The current time                                                  | `09:26:53`            |
-| `#{dateTime}`                      | Date and time                                                     | `2026-03-14 09:26:53` |
-| `#{dateTime:%d.%m.%Y %H:%M}`       | Date or time in your own format                                   | `14.03.2026 09:26`    |
-| `#{dateTime:+1d}`                  | Date and time, shifted                                            | `2026-03-15 09:26:53` |
-| `#{dateTime:+1d:%Y-%m-%d}`         | Shifted, in your own format                                       | `2026-03-15`          |
-| `#{clipboard}`                     | The text on your clipboard                                        |                       |
-| `#{combo:mysig}`                   | The snippet of the combo `mysig`                                  |                       |
-| `#{upper:mysig}`, `#{lower:mysig}` | The same, in upper or lower case                                  |                       |
-| `#{cursor}`                        | Nothing; the text cursor is placed here after the snippet arrives |                       |
-| `#{envVar:USER}`                   | An environment variable                                           | `alex`                |
+| Key or click                                             | Action                                                                   |
+| -------------------------------------------------------- | ------------------------------------------------------------------------ |
+| <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Home</kbd> <kbd>End</kbd> | Move through the list                                                    |
+| <kbd>Enter</kbd> or double-click                         | Edit                                                                     |
+| <kbd>Space</kbd>                                         | Select the combo, or show only the combos of the group                   |
+| <kbd>Delete</kbd> or <kbd>Backspace</kbd>                | Delete, after a question                                                 |
+| <kbd>Shift</kbd>+<kbd>F10</kbd>, menu key or right-click | Open the menu: edit, duplicate, move to group, enable or disable, delete |
 
-- **Formats** use [strftime codes](https://docs.rs/chrono/latest/chrono/format/strftime/index.html) and may contain colons.
-- **Shifts** are a sign, a number and a unit: `s`, `m` (minutes), `h`, `d`, `w`, `M` (months) or `y`. For example, `-2h` or `+1w`.
-- **Environment variables** are limited to `HOME`, `USER`, `USERNAME`, `LANG`, `SHELL`, `TERM`, `PATH`, `COMPUTERNAME`, `HOSTNAME`, `OS`, `PROCESSOR_ARCHITECTURE`, `TMP`, `TEMP` and `TMPDIR`.
-- **To insert a variable's text itself,** put a backslash in front: `\#{date}` inserts `#{date}`. Anything MuttonText does not understand, such as `#{foo}`, stays as it is.
-
-### Shortcuts
-
-| In the MuttonText window                                    | Action                                         |
-| ----------------------------------------------------------- | ---------------------------------------------- |
-| <kbd>Ctrl</kbd>+<kbd>,</kbd> or <kbd>Cmd</kbd>+<kbd>,</kbd> | Open Preferences                               |
-| <kbd>Esc</kbd>                                              | Close the combo or group editor without saving |
-| Double-click a combo                                        | Edit it                                        |
-| Right-click a combo                                         | Edit, duplicate, enable or disable, delete     |
+Everywhere in the window, <kbd>Ctrl</kbd>+<kbd>,</kbd> or <kbd>Cmd</kbd>+<kbd>,</kbd> opens Preferences. <kbd>Esc</kbd> closes a dialog without saving.
 
 ### Data folder
 
 - Linux: `~/.config/muttontext/`, or `$XDG_CONFIG_HOME/muttontext/` if you have set that variable
 - macOS: `~/Library/Application Support/muttontext/`
 
-It holds `combos.json`, `preferences.json` and a `backups` folder, plus copies of files that were damaged (`.corrupt-<time>`) or converted from an older version (`.v1.bak`). The optional [AutoKey integration](#integrations) also keeps its API key file in `~/.config/muttontext/`.
+It holds `combos.json`, `preferences.json` and a `backups` folder, plus copies of files that were damaged (`.corrupt-<time>`) or converted from an older version (`.v1.bak`). Only one copy of MuttonText runs at a time: a second one prints a message in the terminal and quits. The optional [AutoKey integration](#integrations) also keeps its API key file in `~/.config/muttontext/`.
 
 ## How it works
 
-MuttonText keeps only the word you are typing in memory, up to 256 characters. Backspace removes one character from it, and a space, symbol or navigation key clears it.
+MuttonText keeps only the word you are typing in memory, up to 256 characters. Backspace removes one character from it. A space, a symbol, a navigation key or a shortcut such as <kbd>Ctrl</kbd>+<kbd>C</kbd> clears it, and on Linux so does a mouse click.
 
 ```mermaid
 flowchart TD
@@ -252,12 +282,13 @@ flowchart TD
     letter -- "No" --> clear["Clear the buffer"]
     letter -- "Yes" --> buffer["Add it to the buffer"]
     buffer --> found{{"Keyword match,<br/>app not excluded?"}}
-    found -- "Yes" --> erase["Erase the keyword<br/>with Backspace"]
+    found -- "Yes" --> vars["Fill in variables"]
     found -- "No" --> next["Wait for<br/>the next key"]
     clear --> next
+    vars --> erase["Erase the keyword<br/>with Backspace"]
     erase --> method{{"Paste method?"}}
-    method -- "Clipboard" --> paste["Paste, then restore<br/>clipboard text"]
-    method -- "Keystrokes" --> typed["Type the snippet"]
+    method -- "Paste" --> paste["Paste, then restore<br/>the clipboard"]
+    method -- "Type" --> typed["Type the snippet"]
 ```
 
 The window is a React app. It talks to a Rust backend, which owns the data and does the typing.
@@ -297,14 +328,10 @@ flowchart TB
 - **The window must stay open.** There is no background mode, so closing the window quits the app.
 - **Keywords follow the US QWERTY layout.** MuttonText reads the position of letter and digit keys and ignores Shift. On other layouts a key can count as a different letter, and a case-sensitive keyword works only if it is all lower case.
 - **Linux needs `xdotool` and X11.** Without `xdotool`, nothing expands. Apps running natively on Wayland are not covered.
-- **Expansion is not instant.** There are fixed pauses around erasing and pasting, and a keyword typed right after an expansion can be missed.
-- **Mouse clicks do not clear the current word.** If a keyword does not expand after you click somewhere else, press space and type it again.
-
-Fixes for these are coming in the next release:
-
-- **Only clipboard text is restored.** If you copied an image or a file, the Clipboard paste method loses it. <!-- next-release -->
-- **On Linux, shortcuts count as typing.** Letters you press together with Ctrl, Alt or Super are added to the current word, so a strict keyword typed right after a shortcut may not expand. Press space first. <!-- next-release -->
-- **Run one copy at a time.** Nothing stops a second copy from starting, and two copies both expand your keywords. <!-- next-release -->
+- **Expansion is not instant.** There are fixed pauses around erasing and pasting. A keyword that you start to type before the last expansion has finished can be missed.
+- **Pasting does not preserve everything.** Of what you had copied, only text, HTML, images and files are put back. See [paste methods](#paste-methods).
+- **On macOS, mouse clicks do not clear the current word.** If a keyword does not expand after you click somewhere else, press space and type it again.
+- **On macOS, apps cannot be excluded.** Combos expand everywhere, including in password managers.
 
 ## Not yet available
 
@@ -314,20 +341,21 @@ This is a list of gaps, not a schedule:
 - Combo picker window and global shortcuts
 - Keywords with punctuation, and keyboard layouts other than US QWERTY
 - Variables for input, keys, shortcuts, delays and shell commands
-- Update checks at startup, and signed automatic updates
-- Excluded applications on macOS
+- Automatic update checks, and a signed updater that installs new versions
+- Excluded applications on macOS, and mouse clicks that clear the current word there
 - Key capture in native Wayland apps
 - Intel Mac builds and Windows support
+- Choosing where an export is saved
 
-Some controls in Preferences are saved but do nothing yet: the default matching mode and case sensitivity, the expansion sound, the system tray, starting minimized, the picker and trigger shortcuts, and automatic update checks.
+Preferences marks the settings that have no effect yet with **Not available yet**: the system tray, starting minimized, both shortcuts, and automatic update checks.
 
 ## Troubleshooting
 
 <details>
 <summary><b>Nothing expands</b></summary>
 
-- **Everywhere:** check that MuttonText is open, that **Enable snippet expansion** is on in Preferences → Behavior, that the combo and its group are enabled, and that the keyword has only letters and digits.
-- **Linux:** run `echo $XDG_SESSION_TYPE`. If it prints `wayland`, log in to an X11 session if your desktop offers one. Then run `command -v xdotool`; if it prints nothing, install `xdotool`.
+- **Everywhere:** check that MuttonText is open, that **Enable snippet expansion** is on in Preferences → Behavior, that the combo and its group are enabled, and that the keyword has only letters and digits. If there is a yellow banner, it says what is wrong.
+- **Linux:** run `echo $XDG_SESSION_TYPE`. If it prints `wayland`, log in to an X11 session if your desktop offers one. Then run `command -v xdotool`; if it prints nothing, install `xdotool`. If you have [excluded applications](#excluded-applications), check `command -v xprop` too.
 - **macOS:** check that MuttonText is on under **both** Accessibility and Input Monitoring in System Settings → Privacy & Security, then quit and reopen the app.
 
 </details>
@@ -335,16 +363,16 @@ Some controls in Preferences are saved but do nothing yet: the default matching 
 <details>
 <summary><b>The keyword disappears, but the snippet is wrong or missing</b></summary>
 
-Change the [paste method](#paste-methods). In Linux terminals, choose **Simulate keystrokes**.
+Change the [paste method](#paste-methods). In Linux terminals, choose **Type the text (xdotool)**.
 
 </details>
 
 <details>
 <summary><b>Get a log for a bug report</b></summary>
 
-MuttonText logs to the terminal, not to a file. On Linux, quit the app, run `muttontext` in a terminal and repeat the problem. The log includes your keywords and the length of each snippet, but not the snippet text.
+MuttonText logs to the terminal, not to a file. On Linux, quit the app, run `muttontext` in a terminal and repeat the problem. For more detail, start it with `RUST_LOG=debug muttontext`.
 
-Do not set `RUST_LOG=debug` on macOS: at that level the log contains every key you press, passwords included.
+The log never contains the keys you type or the text of your snippets. It can contain file paths, the names of your excluded applications and, if your library is damaged, the keywords of the damaged combos. Read it before you post it.
 
 </details>
 
@@ -388,8 +416,15 @@ npm run tauri build    # build packages into src-tauri/target/release/bundle/
 Before you open a pull request, run the same checks as CI. The script needs bash; on Windows, run it from Git Bash.
 
 ```bash
-npm run ci:local                       # everything
+npm run ci:local                       # everything except the end-to-end tests
 npm run ci:local -- --frontend-only    # or --rust-only
+```
+
+The end-to-end tests run the real window content in Chromium, with a stand-in for the Rust backend. They also make the screenshots on this page.
+
+```bash
+npx playwright install chromium        # once
+npm run test:e2e
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists the single commands and explains how pull requests and releases work.
@@ -413,6 +448,7 @@ MuttonText/
 │   ├── src/platform/        keyboard hooks for Linux and macOS
 │   ├── src/startup.rs       loading and recovery of the data files
 │   └── tauri.conf.json      app and package settings
+├── e2e/                     end-to-end tests in a browser
 ├── docs/assets/             images for this README
 ├── integrations/            optional AutoKey scripts
 ├── scripts/                 offline CI, development and packaging scripts

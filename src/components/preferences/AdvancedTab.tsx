@@ -116,7 +116,7 @@ export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange 
               value={newApp}
               onChange={(e) => setNewApp(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Application name (e.g. code.exe)"
+              placeholder="Application name (e.g. keepassxc)"
               className="flex-1 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
             />
             <button
@@ -133,13 +133,13 @@ export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange 
               {preferences.excludedApps.map((app) => (
                 <li
                   key={app}
-                  className="flex items-center justify-between rounded border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 px-3 py-1.5 text-sm"
+                  className="flex items-center justify-between rounded border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 px-3 py-1.5 text-sm"
                 >
-                  <span>{app}</span>
+                  <span className="min-w-0 break-words">{app}</span>
                   <button
                     onClick={() => handleRemoveApp(app)}
                     aria-label={`Remove ${app}`}
-                    className="text-red-500 hover:text-red-700"
+                    className="ml-3 text-red-500 hover:text-red-700 dark:hover:text-red-400"
                   >
                     Remove
                   </button>

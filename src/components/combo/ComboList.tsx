@@ -19,16 +19,18 @@ type SortDirection = "asc" | "desc";
 const SEARCH_DELAY_MS = 300;
 
 interface SortableHeaderProps {
+  column: (typeof COLUMNS)[keyof typeof COLUMNS];
   label: string;
   /** Undefined unless the list is sorted by this column */
   direction?: SortDirection;
   onSort: () => void;
 }
 
-function SortableHeader({ label, direction, onSort }: SortableHeaderProps) {
+function SortableHeader({ column, label, direction, onSort }: SortableHeaderProps) {
   const Indicator = direction === "asc" ? ChevronUp : ChevronDown;
   return (
     <div
+      {...column}
       role="columnheader"
       aria-sort={direction && (direction === "asc" ? "ascending" : "descending")}
     >
@@ -157,8 +159,9 @@ export function ComboList() {
     }
   };
 
-  const sortableHeader = (label: string, field: SortField) => (
+  const sortableHeader = (label: string, field: Exclude<SortField, "useCount">) => (
     <SortableHeader
+      column={COLUMNS[field]}
       label={label}
       direction={sortField === field ? sortDirection : undefined}
       onSort={() => handleSort(field)}
@@ -225,7 +228,7 @@ export function ComboList() {
           role="alert"
           className="flex items-center justify-between px-4 py-2 text-sm text-red-500 border-b border-gray-200 dark:border-gray-700"
         >
-          <span>{actionError}</span>
+          <span className="max-h-24 min-w-0 overflow-y-auto break-words">{actionError}</span>
           <button
             onClick={() => setActionError(null)}
             className="ml-3 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
@@ -249,16 +252,20 @@ export function ComboList() {
             aria-label="Combos"
             aria-multiselectable="true"
             aria-rowcount={visibleIds.length + 1}
-            className="flex min-h-0 flex-1 flex-col"
+            aria-colcount={Object.keys(COLUMNS).length}
+            className="combo-list flex min-h-0 flex-1 flex-col"
           >
-            {/* Header - grid layout matching rows */}
+            {/* Leaves room for a scrollbar like the body, so that the columns line up */}
             <div
               role="row"
               aria-rowindex={1}
-              className="grid items-center bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3"
-              style={{ gridTemplateColumns: COLUMNS }}
+              className="combo-columns overflow-hidden [scrollbar-gutter:stable] bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3"
             >
-              <div role="columnheader" className="flex items-center justify-center">
+              <div
+                {...COLUMNS.select}
+                role="columnheader"
+                className="flex items-center justify-center"
+              >
                 <input
                   type="checkbox"
                   checked={allSelected}
@@ -275,20 +282,25 @@ export function ComboList() {
               </div>
               {sortableHeader("Name", "name")}
               {sortableHeader("Keyword", "keyword")}
-              <div role="columnheader" className="text-left font-medium">
-                Snippet
+              <div {...COLUMNS.snippet} role="columnheader">
+                <span className="font-medium">Snippet</span>
               </div>
-              <div role="columnheader" className="text-left font-medium">
-                Group
+              <div {...COLUMNS.group} role="columnheader">
+                <span className="font-medium">Group</span>
               </div>
               {sortableHeader("Last Used", "lastUsed")}
-              <div role="columnheader" className="text-center font-medium">
+              <div {...COLUMNS.enabled} role="columnheader" className="text-center font-medium">
                 Enabled
               </div>
             </div>
 
             {/* Virtualized body */}
-            <div ref={parentRef} role="rowgroup" tabIndex={-1} className="flex-1 overflow-auto">
+            <div
+              ref={parentRef}
+              role="rowgroup"
+              tabIndex={-1}
+              className="flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]"
+            >
               <div
                 role="presentation"
                 style={{

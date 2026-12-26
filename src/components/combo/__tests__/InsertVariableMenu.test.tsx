@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { InsertVariableMenu } from "../InsertVariableMenu";
 
@@ -35,7 +35,15 @@ describe("InsertVariableMenu", () => {
   it("inserts date formats that work without being edited", async () => {
     const { user, onInsert } = await openMenu();
     await user.click(screen.getByRole("menuitem", { name: /tomorrow/i }));
-    expect(onInsert).toHaveBeenCalledWith("#{dateTime:+1d:%Y-%m-%d}");
+    await waitFor(() => expect(onInsert).toHaveBeenCalledWith("#{dateTime:+1d:%Y-%m-%d}"));
+    expect(onInsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the focus back to its button if nothing was chosen", async () => {
+    const { user, onInsert } = await openMenu();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button")).toHaveFocus());
+    expect(onInsert).not.toHaveBeenCalled();
   });
 
   it("does not promise a date in the format of the locale", async () => {

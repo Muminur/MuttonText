@@ -34,6 +34,15 @@ describe("AdvancedTab", () => {
     expect(invoke).toHaveBeenCalledWith("get_engine_status");
   });
 
+  // Names are compared with the class of the window, which has no file extension.
+  it("gives an example that can match an application", async () => {
+    vi.mocked(invoke).mockResolvedValue(status(true));
+    renderTab();
+    await waitFor(() => expect(invoke).toHaveBeenCalled());
+    const example = screen.getByLabelText("Excluded applications").getAttribute("placeholder");
+    expect(example).toBe("Application name (e.g. keepassxc)");
+  });
+
   it("says nothing about it otherwise", async () => {
     vi.mocked(invoke).mockResolvedValue(status(true));
     const { unmount } = renderTab();

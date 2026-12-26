@@ -168,15 +168,81 @@ fn test_every_wrapper_sends_the_arguments_of_its_command() {
 }
 
 /// `core:default` only allows reading the state of a window, so without
-/// `allow-close`, "Exit" in the menu is rejected. The window needs nothing else:
+/// `allow-close`, "Exit" in the menu is rejected. The only pages that the window
+/// opens are those of the releases, see `UpdatesTab.tsx`. It needs nothing else:
 /// this test is meant to fail when a permission is added.
 #[test]
-fn test_the_window_may_close_itself_and_open_pages_but_nothing_else() {
+fn test_the_window_may_close_itself_and_open_releases_but_nothing_else() {
     let capability = include_str!("../../capabilities/default.json");
     let capability: serde_json::Value = serde_json::from_str(capability).unwrap();
     assert_eq!(capability["windows"], serde_json::json!(["main"]));
     assert_eq!(
         capability["permissions"],
-        serde_json::json!(["core:default", "core:window:allow-close", "opener:default"])
+        serde_json::json!([
+            "core:default",
+            "core:window:allow-close",
+            {
+                "identifier": "opener:allow-open-url",
+                "allow": [{ "url": "https://github.com/Muminur/MuttonText/releases/*" }]
+            }
+        ])
     );
+}
+
+/// The directives of the content security policy with their sources.
+fn content_security_policy() -> BTreeMap<String, Vec<String>> {
+    let config = include_str!("../../tauri.conf.json");
+    let config: serde_json::Value = serde_json::from_str(config).unwrap();
+    let policy = config["app"]["security"]["csp"].as_str().unwrap();
+    let directives = policy.split(';').map(|directive| {
+        let mut words = directive.split_whitespace().map(str::to_string);
+        (words.next().unwrap(), words.collect())
+    });
+    directives.collect()
+}
+
+/// `ipc:` (Linux and macOS) and `http://ipc.localhost` (Windows) are where Tauri
+/// sends the calls of commands, see `convertFileSrc` in its `core.js`. Without them,
+/// every call fails once and then takes the slower way over `postMessage`.
+#[test]
+fn test_content_security_policy_allows_what_the_app_uses_and_nothing_else() {
+    let sources = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let expected = BTreeMap::from([
+        ("default-src".to_string(), sources(&["'self'"])),
+        (
+            "style-src".to_string(),
+            sources(&["'self'", "'unsafe-inline'"]),
+        ),
+        (
+            "connect-src".to_string(),
+            sources(&["ipc:", "http://ipc.localhost", "https://api.github.com"]),
+        ),
+    ]);
+    assert_eq!(content_security_policy(), expected);
+}
+
+/// Whatever the policy will be: these sources would make it useless.
+#[test]
+fn test_content_security_policy_has_no_dangerous_sources() {
+    let policy = content_security_policy();
+    // Without it, everything that no other directive mentions would be allowed.
+    assert_eq!(policy["default-src"], ["'self'"]);
+    for (directive, sources) in policy {
+        for source in sources {
+            assert_ne!(source, "'unsafe-eval'", "{directive}");
+            assert!(!source.contains('*'), "{directive} {source}");
+            assert!(
+                source != "http:" && source != "https:",
+                "{directive} {source}"
+            );
+            assert!(
+                !source.starts_with("http://") || source == "http://ipc.localhost",
+                "{directive} {source}"
+            );
+            assert!(
+                source != "'unsafe-inline'" || directive == "style-src",
+                "{directive} {source}"
+            );
+        }
+    }
 }

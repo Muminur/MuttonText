@@ -1,6 +1,8 @@
 // InsertVariableMenu - Dropdown menu for inserting variables into snippets
+import { useRef } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Plus } from "lucide-react";
+import { MENU_CONTENT, MENU_ITEM, MENU_SEPARATOR } from "../common/menuStyles";
 
 interface Variable {
   syntax: string;
@@ -14,6 +16,7 @@ interface VariableCategory {
 }
 
 interface InsertVariableMenuProps {
+  /** Called when the menu is closed, so that this can decide what has the focus then */
   onInsert: (variable: string) => void;
 }
 
@@ -103,12 +106,22 @@ const VARIABLE_CATEGORIES: VariableCategory[] = [
 ];
 
 export function InsertVariableMenu({ onInsert }: InsertVariableMenuProps) {
+  const chosen = useRef<string | null>(null);
+
+  // By default, the menu gives the focus back to its button.
+  const handleCloseAutoFocus = (event: Event) => {
+    if (chosen.current === null) return;
+    event.preventDefault();
+    onInsert(chosen.current);
+    chosen.current = null;
+  };
+
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          className="px-3 py-1 text-sm bg-gray-100 hover:bg-gray-200 rounded flex items-center gap-1"
+          className="px-3 py-1 text-sm bg-gray-100 text-gray-900 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-100 dark:hover:bg-gray-600 rounded flex items-center gap-1"
           aria-label="Insert Variable"
         >
           <Plus className="w-4 h-4" />
@@ -118,27 +131,33 @@ export function InsertVariableMenu({ onInsert }: InsertVariableMenuProps) {
 
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="bg-white border rounded-lg shadow-lg p-1 min-w-[350px] max-h-[500px] overflow-y-auto z-50"
+          className={`${MENU_CONTENT} w-96 max-w-[95vw] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto`}
           sideOffset={5}
+          collisionPadding={8}
+          onCloseAutoFocus={handleCloseAutoFocus}
         >
           {VARIABLE_CATEGORIES.map((category, categoryIndex) => (
             <div key={category.name}>
-              {categoryIndex > 0 && <DropdownMenu.Separator className="h-px bg-gray-200 my-1" />}
+              {categoryIndex > 0 && <DropdownMenu.Separator className={MENU_SEPARATOR} />}
 
-              <DropdownMenu.Label className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase">
+              <DropdownMenu.Label className="px-3 py-2 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">
                 {category.name}
               </DropdownMenu.Label>
 
               {category.variables.map((variable) => (
                 <DropdownMenu.Item
                   key={variable.syntax}
-                  className="px-3 py-2 hover:bg-gray-100 rounded cursor-pointer focus:bg-gray-100 focus:outline-none"
-                  onSelect={() => onInsert(variable.syntax)}
+                  className={MENU_ITEM}
+                  onSelect={() => (chosen.current = variable.syntax)}
                 >
-                  <div className="font-mono text-sm font-medium text-blue-600">
-                    {variable.syntax}
+                  <div>
+                    <div className="font-mono font-medium text-blue-600 dark:text-blue-400">
+                      {variable.syntax}
+                    </div>
+                    <div className="text-xs text-gray-600 dark:text-gray-400 mt-0.5">
+                      {variable.description}
+                    </div>
                   </div>
-                  <div className="text-xs text-gray-600 mt-0.5">{variable.description}</div>
                 </DropdownMenu.Item>
               ))}
             </div>

@@ -151,6 +151,32 @@ describe("ComboList", () => {
     await waitFor(() => expect(within(row("sig")).getByText("Group false")).toBeInTheDocument());
   });
 
+  // The style sheet hides columns if the list is narrow, see e2e/specs/visual-smoke.spec.ts.
+  it("numbers its columns, so that hidden ones do not change the position of the others", () => {
+    render(<ComboList />);
+    expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "7");
+    const indexes = (cells: HTMLElement[]) =>
+      cells.map((cell) => cell.ariaColIndex ?? cell.getAttribute("aria-colindex"));
+    const all = ["1", "2", "3", "4", "5", "6", "7"];
+    expect(indexes(screen.getAllByRole("columnheader"))).toEqual(all);
+    expect(indexes(within(row("sig")).getAllByRole("gridcell"))).toEqual(all);
+  });
+
+  it("shows a text that may be cut off in a tooltip", () => {
+    const long = { ...combo("sig", groups[0].id), description: "For letters", snippet: "a\nb" };
+    const inactive = { ...combo("job", groups[1].id), name: "" };
+    useComboStore.setState({ combos: [long, inactive] });
+    render(<ComboList />);
+    for (const text of ["Name sig", "For letters", "sig", "a\nb", "Group true"]) {
+      expect(within(row("sig")).getByTitle(text, { normalizer: String })).toBeInTheDocument();
+    }
+    // It must not hide the tooltip of the row.
+    expect(within(row("job")).getByText("job")).toHaveAttribute(
+      "title",
+      "job\nInactive because its group is disabled",
+    );
+  });
+
   describe("selection", () => {
     const all = () => screen.getByRole("checkbox", { name: /elect all/ });
 

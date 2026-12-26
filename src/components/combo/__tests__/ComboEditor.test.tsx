@@ -222,6 +222,33 @@ describe("ComboEditor validation", () => {
     });
   });
 
+  it.each(["mouse", "keyboard"])(
+    "goes on typing behind a variable that was chosen with the %s",
+    async (device) => {
+      const user = userEvent.setup();
+      render(<ComboEditor open onSave={vi.fn()} onCancel={vi.fn()} />);
+      const snippet = screen.getByLabelText<HTMLTextAreaElement>("Snippet *");
+      await user.type(snippet, "Dear NAME,");
+      snippet.setSelectionRange(5, 9); // is replaced
+
+      const button = screen.getByRole("button", { name: "Insert Variable" });
+      act(() => button.focus());
+      if (device === "mouse") {
+        await user.click(button);
+        await user.click(await screen.findByRole("menuitem", { name: /^#\{clipboard\}/ }));
+      } else {
+        await user.keyboard("{Enter}");
+        await screen.findByRole("menu");
+        await user.keyboard("#{{clip{Enter}");
+      }
+      await waitFor(() => expect(snippet).toHaveFocus());
+      expect(snippet).toHaveValue("Dear #{clipboard},");
+      expect([snippet.selectionStart, snippet.selectionEnd]).toEqual([17, 17]);
+      await user.keyboard("!");
+      expect(snippet).toHaveValue("Dear #{clipboard}!,");
+    },
+  );
+
   it("drops the message about the snippet as soon as there is one", async () => {
     const user = userEvent.setup();
     render(<ComboEditor open onSave={vi.fn()} onCancel={vi.fn()} />);

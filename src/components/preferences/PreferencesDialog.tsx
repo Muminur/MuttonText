@@ -172,7 +172,10 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({
       </Tabs.Root>
 
       {error && (
-        <p role="alert" className="px-6 py-2 text-sm text-red-500">
+        <p
+          role="alert"
+          className="max-h-24 overflow-y-auto break-words px-6 py-2 text-sm text-red-500"
+        >
           {error}
         </p>
       )}

@@ -112,7 +112,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         </div>
 
         {/* Content area */}
-        <div className="flex-1 overflow-auto" data-testid="content-slot">
+        <div className="flex min-w-0 flex-1 flex-col overflow-auto" data-testid="content-slot">
           {children}
         </div>
       </div>

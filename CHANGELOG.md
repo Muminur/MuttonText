@@ -6,6 +6,101 @@ The entries up to 0.6.3 were written in December 2026 from the source code of ea
 
 ## [Unreleased]
 
+The window works at every size, down to the smallest one, and in both themes.
+
+### Changed
+
+- The list of combos hides columns when there is not enough room: first **Last Used**, then **Group**, then **Snippet**. Texts that are cut off are shown in full when you point at them.
+- In the combo editor, only the fields scroll. The title and the **Save** button always stay in view.
+
+### Added
+
+- End-to-end tests of the window in a browser, with Playwright. They run for every pull request.
+- Screenshots in the README.
+
+### Fixed
+
+- The list of combos could not be read in the default window size, and could not be used in the smallest one.
+- The top of the **Insert Variable** menu was cut off, and the menu was white in the dark theme.
+- After you insert a variable, you can type on: the cursor is right behind it in the snippet.
+- Export, Import, Preferences, Backups and the group editor fit into the smallest window, even with long file names, error messages or release notes. Before, some buttons were out of reach.
+- A long message at the top of the window pushed the list out of view.
+- Dark theme: names of excluded applications and the close button of the combo editor were black, and drop-down lists, checkboxes and scrollbars were light.
+
+### Security
+
+- The app window can only open the release pages and downloads of MuttonText in your browser. Before, it could open any web, mail or phone link, and show files in the file manager.
+- The content security policy of the app window now names the connection to the Rust part of the app. Without that, the app can fall back to a slower connection. Everything else is as strict as before, and a test makes sure that nothing is added by accident.
+
+## [0.7.1] - 2026-12-26
+
+Every control in the window now does what it says, and you can use the lists with the keyboard.
+
+### Changed
+
+- **Exports go to your downloads folder,** and the dialog shows where the file is. An existing file is never overwritten.
+- Settings that have no effect yet are marked **Not available yet**: the system tray, starting minimized, both shortcuts, and automatic update checks.
+- The paste methods have clearer names, such as **Paste from the clipboard** and **Type the text**. The third one, which did the same as one of the others, is only shown if you had chosen it.
+- Deleting a group asks first, like deleting a combo or a backup.
+
+### Added
+
+- Keyboard operation of the lists of combos and groups: arrow keys, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd>, <kbd>Delete</kbd> and <kbd>Shift</kbd>+<kbd>F10</kbd>.
+- **Move to Group** in the menu of a combo.
+
+### Fixed
+
+- The description of a new combo was not saved, and neither was the choice to create it disabled.
+- The default matching mode, the default case sensitivity and the sound on expansion had no effect.
+- The order of the groups and **Skip This Version** were forgotten.
+- **Exit** did nothing, and files could not be dropped on the import dialog.
+- Dialogs keep the keyboard focus, close with <kbd>Esc</kbd> and return to where you were.
+
+### Removed
+
+- The **Edit** menu and the button to switch the view. Neither did anything.
+
+### Security
+
+- The keys you type and your keywords no longer get into the log. Before, `RUST_LOG=debug` on macOS logged every key.
+
+## [0.7.0] - 2026-12-26
+
+Variables work, and expansion no longer gets in the way of your typing or your clipboard.
+
+### Changed
+
+- **`#{...}` in a snippet is filled in now.** Before, it was inserted as you wrote it. If you want the text itself, put a backslash in front: `\#{date}` inserts `#{date}`. Anything that is not a variable, such as `#{foo}`, stays as it is.
+- **Typing on cancels an expansion.** If you press another key before the keyword is erased, nothing is replaced. Before, the wrong characters could be deleted.
+- **The longest keyword wins** if what you typed matches several combos. Before, it was a matter of chance.
+- **With excluded applications, nothing expands when the active one cannot be determined.** Before, everything expanded then. This needs `xprop`, which the `.deb` and `.rpm` packages now install.
+- Only one copy of MuttonText runs at a time. A second one quits with a message in the terminal.
+- **AppleScript paste** on macOS puts back what you had copied, like the other way of pasting.
+
+### Added
+
+- Variables for the date and time, the clipboard, other combos, the cursor position and some environment variables. See [Variables](README.md#variables).
+- A banner when the keyboard cannot be read or the active application is unknown.
+- The **Last Used** column and the number of uses are filled in.
+
+### Fixed
+
+- Pasting lost what you had copied, unless it was plain text. Files, images and text with its HTML formatting are now put back. If you copy something else in the meantime, that is left alone.
+- On Linux, letters pressed together with Ctrl, Alt or Super counted as typing.
+- On Linux, a mouse click now clears the current word.
+- For half a second after an expansion, everything you typed was ignored.
+- Expansion could stop working until a restart if `xdotool` did not answer.
+
+### Removed
+
+- Variables in the **Insert Variable** menu that do not exist.
+
+## [0.6.6] - 2026-12-26
+
+Documentation only: a new README, this changelog, a contributing guide, a security policy, and forms for bug reports and feature requests.
+
+## [0.6.5] - 2026-12-26
+
 Import, backups and restore now work, and a damaged file no longer stops the app from starting.
 
 ### Changed
@@ -166,7 +261,11 @@ The first release, for Linux (`.deb`, `.rpm`) and macOS on Intel (`.dmg`).
 - Variables such as `#{date}` were inserted as plain text.
 - The source code also contained a combo picker, global shortcuts, a tray icon, a first-run guide, emoji codes, sounds and protection against a second running copy. The app did not use any of them.
 
-[Unreleased]: https://github.com/Muminur/MuttonText/compare/v0.6.4...HEAD
+[Unreleased]: https://github.com/Muminur/MuttonText/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/Muminur/MuttonText/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/Muminur/MuttonText/compare/v0.6.6...v0.7.0
+[0.6.6]: https://github.com/Muminur/MuttonText/compare/v0.6.5...v0.6.6
+[0.6.5]: https://github.com/Muminur/MuttonText/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/Muminur/MuttonText/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/Muminur/MuttonText/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/Muminur/MuttonText/compare/v0.6.1...v0.6.2

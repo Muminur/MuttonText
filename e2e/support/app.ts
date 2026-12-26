@@ -1,5 +1,5 @@
 // How the tests find the parts of the app, always by role and name like a screen reader
-import type { Locator, Page } from "@playwright/test";
+import type { FileChooser, Locator, Page } from "@playwright/test";
 
 export const comboGrid = (page: Page) => page.getByRole("grid", { name: "Combos" });
 export const groupGrid = (page: Page) => page.getByRole("grid", { name: "Groups" });
@@ -31,8 +31,11 @@ export async function confirm(page: Page, button: string): Promise<void> {
 }
 
 /** Chooses a file with the import dialog, which has to be open */
-export async function chooseImportFile(page: Page, path: string): Promise<void> {
+export async function chooseImportFile(
+  page: Page,
+  file: Parameters<FileChooser["setFiles"]>[0],
+): Promise<void> {
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Choose File" }).click();
-  await (await chooser).setFiles(path);
+  await (await chooser).setFiles(file);
 }

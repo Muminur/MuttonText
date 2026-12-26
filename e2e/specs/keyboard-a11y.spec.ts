@@ -172,23 +172,40 @@ test.describe("Ctrl+,", () => {
   });
 });
 
-test("typing goes on behind a variable that was inserted", async ({ page }) => {
-  // Application bug: `insertVariable` in ComboEditor.tsx focuses the snippet, but then the
-  // menu closes and gives the focus back to its button. What is typed next gets lost, and
-  // Space or Enter opens the menu again.
-  test.fail();
+for (const device of ["keyboard", "mouse"]) {
+  test(`typing goes on behind a variable that was inserted with the ${device}`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "New Combo" }).click();
+    const editor = page.getByRole("dialog", { name: "Create Combo" });
+    const snippet = editor.getByRole("textbox", { name: "Snippet" });
+    await snippet.fill("Dear ,");
+    await snippet.press("ArrowLeft");
+    const button = editor.getByRole("button", { name: "Insert Variable" });
+    if (device === "keyboard") {
+      await button.press("Enter");
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+    } else {
+      await button.click();
+      await page.getByRole("menuitem", { name: "#{envVar:USER} " }).click();
+    }
+    await expect(page.getByRole("menu")).toBeHidden();
+    await expect(snippet).toBeFocused();
+    await page.keyboard.type(" Smith");
+    await expect(snippet).toHaveValue("Dear #{envVar:USER} Smith,");
+  });
+}
+
+test("the menu for variables gives the focus back if nothing is chosen", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "New Combo" }).click();
-  const editor = page.getByRole("dialog", { name: "Create Combo" });
-  const snippet = editor.getByRole("textbox", { name: "Snippet" });
-  await snippet.fill("Dear ,");
-  await snippet.press("ArrowLeft");
-  await editor.getByRole("button", { name: "Insert Variable" }).press("Enter");
-  await page.keyboard.press("End");
-  await page.keyboard.press("Enter");
-  await expect(snippet).toHaveValue("Dear #{envVar:USER},");
-  await expect(page.getByRole("menu")).toBeHidden();
-  await expect(snippet).toBeFocused();
+  const button = page.getByRole("button", { name: "Insert Variable" });
+  await button.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Snippet" })).toHaveValue("");
 });
 
 test("the tabs of the preferences are switched with the arrow keys", async ({ page }) => {

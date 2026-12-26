@@ -325,14 +325,16 @@ export async function skipUpdateVersion(version: string): Promise<void> {
 /**
  * Open a page of GitHub in the browser. The addresses of a release come from the
  * network, and the system would start a program for some other kinds of address.
+ * Tauri itself only allows the releases of MuttonText, see `capabilities/default.json`.
  */
 export async function openGitHubUrl(url: string): Promise<void> {
-  let origin: string | undefined;
+  let address: URL | undefined;
   try {
-    origin = new URL(url).origin;
+    address = new URL(url);
   } catch {
     // Not an address at all
   }
-  if (origin !== "https://github.com") throw new Error("it is not a page on GitHub");
-  return openUrl(url);
+  if (address?.origin !== "https://github.com") throw new Error("it is not a page on GitHub");
+  // Without "..", which would hide from Tauri where the address leads
+  return openUrl(address.href);
 }
