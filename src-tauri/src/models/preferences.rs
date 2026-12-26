@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use super::matching::MatchingMode;
+use crate::platform::Platform;
 
 /// How substituted text is pasted into the active application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,13 +17,20 @@ pub enum PasteMethod {
     XdotoolType,
 }
 
+impl PasteMethod {
+    /// What is used unless the user chooses something else. On macOS, every
+    /// character can be typed, so there is no need to touch the clipboard.
+    pub fn default_on(platform: Platform) -> Self {
+        match platform {
+            Platform::MacOs => Self::SimulateKeystrokes,
+            Platform::Linux | Platform::Other => Self::Clipboard,
+        }
+    }
+}
+
 impl Default for PasteMethod {
     fn default() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::SimulateKeystrokes
-        } else {
-            Self::Clipboard
-        }
+        Self::default_on(Platform::CURRENT)
     }
 }
 
@@ -63,6 +71,13 @@ pub struct Preferences {
 
 impl Default for Preferences {
     fn default() -> Self {
+        Self::default_on(Platform::CURRENT)
+    }
+}
+
+impl Preferences {
+    /// The preferences of a new user.
+    pub fn default_on(platform: Platform) -> Self {
         Self {
             enabled: true,
             play_sound: false,
@@ -73,7 +88,7 @@ impl Default for Preferences {
             default_case_sensitive: false,
             combo_trigger_shortcut: String::new(),
             picker_shortcut: "Ctrl+Shift+Space".to_string(),
-            paste_method: PasteMethod::default(),
+            paste_method: PasteMethod::default_on(platform),
             theme: Theme::default(),
             backup_enabled: true,
             backup_interval_hours: 24,
@@ -103,13 +118,19 @@ mod tests {
     // ── PasteMethod tests ───────────────────────────────────────────
 
     #[test]
-    fn test_paste_method_default() {
-        let default = PasteMethod::default();
-        if cfg!(target_os = "macos") {
-            assert_eq!(default, PasteMethod::SimulateKeystrokes);
-        } else {
-            assert_eq!(default, PasteMethod::Clipboard);
+    fn test_default_paste_method_of_every_platform() {
+        for (platform, expected) in [
+            (Platform::Linux, PasteMethod::Clipboard),
+            (Platform::MacOs, PasteMethod::SimulateKeystrokes),
+            (Platform::Other, PasteMethod::Clipboard),
+        ] {
+            assert_eq!(PasteMethod::default_on(platform), expected, "{platform:?}");
+            let prefs = Preferences::default_on(platform);
+            assert_eq!(prefs.paste_method, expected, "{platform:?}");
         }
+        let current = Preferences::default_on(Platform::CURRENT);
+        assert_eq!(Preferences::default(), current);
+        assert_eq!(PasteMethod::default(), current.paste_method);
     }
 
     #[test]
@@ -196,16 +217,6 @@ mod tests {
     fn test_preferences_default_picker_shortcut() {
         let prefs = Preferences::default();
         assert_eq!(prefs.picker_shortcut, "Ctrl+Shift+Space");
-    }
-
-    #[test]
-    fn test_preferences_default_paste_method() {
-        let prefs = Preferences::default();
-        if cfg!(target_os = "macos") {
-            assert_eq!(prefs.paste_method, PasteMethod::SimulateKeystrokes);
-        } else {
-            assert_eq!(prefs.paste_method, PasteMethod::Clipboard);
-        }
     }
 
     #[test]

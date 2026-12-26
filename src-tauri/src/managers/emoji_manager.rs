@@ -68,28 +68,20 @@ impl EmojiManager {
         }
 
         let mut result = String::with_capacity(text.len());
-        let mut chars = text.char_indices().peekable();
-
-        while let Some((i, ch)) = chars.next() {
-            if ch == '|' {
-                // Look for closing |
-                let rest = &text[i + 1..];
-                if let Some(end) = rest.find('|') {
-                    let shortcode = &rest[..end];
-                    if let Some(emoji) = self.lookup(shortcode) {
-                        result.push_str(emoji);
-                        // Skip past the closing |
-                        for _ in 0..end + 1 {
-                            chars.next();
-                        }
-                        continue;
-                    }
-                }
-                result.push(ch);
+        let mut rest = text;
+        while let Some((before, after)) = rest.split_once('|') {
+            result.push_str(before);
+            let shortcode = after.split_once('|');
+            let emoji = shortcode.and_then(|(code, tail)| Some((self.lookup(code)?, tail)));
+            if let Some((emoji, tail)) = emoji {
+                result.push_str(emoji);
+                rest = tail;
             } else {
-                result.push(ch);
+                result.push('|');
+                rest = after;
             }
         }
+        result.push_str(rest);
         result
     }
 
@@ -309,6 +301,24 @@ mod tests {
         let mgr = EmojiManager::new();
         let result = mgr.expand_emojis("Good job |+1|");
         assert!(result.contains("\u{1F44D}"));
+    }
+
+    #[test]
+    fn test_expand_non_ascii_shortcodes_and_text() {
+        let json = r#"[
+            {"shortcode": "café", "emoji": "C", "aliases": ["咖啡"]},
+            {"shortcode": "tea", "emoji": "T", "aliases": []}
+        ]"#;
+        let mgr = EmojiManager::load_from_json(json).unwrap();
+        for (text, expected) in [
+            ("|café|!!", "C!!"),
+            ("|咖啡|é!|tea|", "Cé!T"),
+            ("é|tea||café|", "éTC"),
+            ("|café", "|café"),
+            ("|é|tea|", "|éT"),
+        ] {
+            assert_eq!(mgr.expand_emojis(text), expected, "{text}");
+        }
     }
 
     #[test]

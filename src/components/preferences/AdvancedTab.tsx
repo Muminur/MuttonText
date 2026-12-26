@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { getEngineStatus } from "@/lib/tauri";
 import type { Preferences } from "@/lib/types";
 
 interface AdvancedTabProps {
@@ -8,6 +9,17 @@ interface AdvancedTabProps {
 
 export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange }) => {
   const [newApp, setNewApp] = useState("");
+  const [exclusionsSupported, setExclusionsSupported] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    getEngineStatus()
+      .then((status) => active && setExclusionsSupported(status.exclusionsSupported))
+      .catch((error) => console.error("Failed to get the engine status:", error));
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const update = (partial: Partial<Preferences>) => {
     onChange({ ...preferences, ...partial });
@@ -62,15 +74,22 @@ export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange 
         </div>
 
         <div className="space-y-2">
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          <label
+            htmlFor="excluded-app"
+            className="block text-sm font-medium text-gray-700 dark:text-gray-300"
+          >
             Excluded applications
           </label>
-          <p className="text-xs text-gray-500 dark:text-gray-400">
-            Combos will not expand in these applications.
+          <p id="excluded-apps-note" className="text-xs text-gray-500 dark:text-gray-400">
+            {exclusionsSupported
+              ? "Combos will not expand in these applications."
+              : "This is not available on this system yet: combos expand in every application."}
           </p>
 
           <div className="flex gap-2">
             <input
+              id="excluded-app"
+              aria-describedby="excluded-apps-note"
               type="text"
               value={newApp}
               onChange={(e) => setNewApp(e.target.value)}

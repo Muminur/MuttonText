@@ -15,6 +15,7 @@ import type {
   BackupInfo,
   RestoreResult,
   VersionInfo,
+  EngineStatus,
 } from "./types";
 
 // ========================================
@@ -177,10 +178,18 @@ export async function closePicker(): Promise<void> {
 // ========================================
 
 /**
- * Get messages about problems that were found while the app started
+ * Get messages about problems that were found while the app started, and about
+ * those that the expansion engine has at the moment
  */
 export async function getStartupWarnings(): Promise<string[]> {
   return invoke("get_startup_warnings");
+}
+
+/**
+ * Get what the expansion engine is doing and what it supports on this platform
+ */
+export async function getEngineStatus(): Promise<EngineStatus> {
+  return invoke("get_engine_status");
 }
 
 // ========================================

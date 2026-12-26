@@ -10,6 +10,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::managers::combo_storage::ComboStorage;
+use crate::managers::expansion_pipeline::update_usage_stats;
 use crate::managers::import_manager::{ConflictResolution, ImportResult, ParsedImport};
 use crate::managers::storage::StorageError;
 use crate::models::combo::{Combo, ComboBuilder, ComboValidationError};
@@ -44,6 +45,7 @@ pub struct ComboManager {
     library: ComboLibrary,
     storage: ComboStorage,
     has_unsaved_repairs: bool,
+    has_unsaved_uses: bool,
 }
 
 impl ComboManager {
@@ -64,6 +66,7 @@ impl ComboManager {
             library,
             storage,
             has_unsaved_repairs,
+            has_unsaved_uses: false,
         }
     }
 
@@ -73,6 +76,36 @@ impl ComboManager {
             self.storage.save(&self.library)?;
             self.has_unsaved_repairs = false;
         }
+        Ok(())
+    }
+
+    /// Counts an expansion of a combo. It is saved with the next change of the
+    /// library or by `save_uses`. The combo may have been deleted by now.
+    pub fn record_use(&mut self, id: Uuid) {
+        if let Ok(combo) = find_combo(&mut self.library, id) {
+            update_usage_stats(combo);
+            self.has_unsaved_uses = true;
+        }
+    }
+
+    /// Saves the library if there are expansions that have not been saved yet.
+    ///
+    /// The user has not asked for this, so nothing may get lost: if the file has
+    /// been changed by another program or a newer version of the app, the uses stay
+    /// in memory until the next change.
+    pub fn save_uses(&mut self) -> Result<(), ComboManagerError> {
+        if !self.has_unsaved_uses {
+            return Ok(());
+        }
+        let on_disk = self.storage.reload()?;
+        let is_newer = self.storage.newer_version().is_some();
+        let is_same = on_disk.is_some_and(|l| without_uses(&l) == without_uses(&self.library));
+        if is_newer || !is_same {
+            tracing::info!("The use counts are not saved, the combo library has changed");
+            return Ok(());
+        }
+        self.storage.save(&self.library)?;
+        self.has_unsaved_uses = false;
         Ok(())
     }
 
@@ -541,6 +574,7 @@ impl ComboManager {
         self.storage.save(&library)?;
         self.library = library;
         self.has_unsaved_repairs = false;
+        self.has_unsaved_uses = false;
         Ok(())
     }
 
@@ -597,6 +631,16 @@ impl ComboManager {
     pub fn library_mut_for_testing(&mut self) -> &mut ComboLibrary {
         &mut self.library
     }
+}
+
+/// Returns a copy that only has what the user has entered.
+fn without_uses(library: &ComboLibrary) -> ComboLibrary {
+    let mut library = library.clone();
+    for combo in &mut library.combos {
+        combo.use_count = 0;
+        combo.last_used = None;
+    }
+    library
 }
 
 fn find_combo(library: &mut ComboLibrary, id: Uuid) -> Result<&mut Combo, ComboManagerError> {
@@ -783,6 +827,165 @@ mod tests {
 
     fn default_group_id(mgr: &ComboManager) -> Uuid {
         mgr.get_all_groups()[0].id
+    }
+
+    // ── Uses ─────────────────────────────────────────────────────
+
+    /// A manager with one combo, and its file.
+    fn manager_with_file() -> (ComboManager, Uuid, tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("combos.json");
+        let mut mgr = ComboManager::new(ComboStorage::new(path.clone())).unwrap();
+        let group = mgr.default_group().id;
+        let (name, mode) = ("sig".to_string(), MatchingMode::Strict);
+        let combo = mgr.create_combo(name.clone(), name, "Bye".into(), group, mode, false);
+        (mgr, combo.unwrap().id, dir, path)
+    }
+
+    fn uses_on_disk(path: &std::path::Path) -> u64 {
+        ComboStorage::new(path.into()).load().unwrap().combos[0].use_count
+    }
+
+    #[test]
+    fn test_uses_are_saved_once() {
+        let (mut mgr, id, _dir, path) = manager_with_file();
+        mgr.record_use(id);
+        mgr.record_use(id);
+        let combo = mgr.get_combo(id).unwrap();
+        assert_eq!(combo.use_count, 2);
+        assert!(combo.last_used.is_some());
+        assert_eq!(uses_on_disk(&path), 0);
+
+        mgr.save_uses().unwrap();
+        assert_eq!(uses_on_disk(&path), 2);
+
+        // Nothing is new since then, so the file is not written again.
+        std::fs::remove_file(&path).unwrap();
+        mgr.save_uses().unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn test_uses_are_saved_with_the_next_change() {
+        let (mut mgr, id, _dir, path) = manager_with_file();
+        mgr.record_use(id);
+        mgr.create_group("Work".into(), "".into()).unwrap();
+        assert_eq!(uses_on_disk(&path), 1);
+        std::fs::remove_file(&path).unwrap();
+        mgr.save_uses().unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn test_uses_of_a_deleted_combo_are_ignored() {
+        let (mut mgr, id, _dir, path) = manager_with_file();
+        mgr.delete_combo(id).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        mgr.record_use(id);
+        mgr.save_uses().unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn test_uses_that_cannot_be_saved_are_kept() {
+        let (mut mgr, id, _dir, path) = manager_with_file();
+        let content = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        mgr.record_use(id);
+        assert!(mgr.save_uses().is_err());
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, content).unwrap();
+        mgr.save_uses().unwrap();
+        assert_eq!(uses_on_disk(&path), 1);
+    }
+
+    /// The file may be on a drive that is not available for a moment.
+    #[test]
+    fn test_uses_that_cannot_be_saved_do_not_prevent_the_next_change() {
+        let (mut mgr, id, _dir, path) = manager_with_file();
+        let content = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        mgr.record_use(id);
+        assert!(mgr.save_uses().is_err());
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, content).unwrap();
+        mgr.create_group("Work".into(), "".into()).unwrap();
+        assert_eq!(uses_on_disk(&path), 1);
+    }
+
+    #[test]
+    fn test_uses_do_not_allow_replacing_a_file_that_could_not_be_opened() {
+        let (mgr, id, _dir, path) = manager_with_file();
+        let content = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let storage = ComboStorage::new(path.clone());
+        assert!(storage.load().is_err());
+        let mut mgr = ComboManager::with_library(mgr.library, storage);
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, &content).unwrap();
+        mgr.record_use(id);
+        assert!(mgr.save_uses().is_err());
+        assert!(mgr.create_group("Work".into(), "".into()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), content);
+    }
+
+    /// For example, by a program that synchronises files between computers.
+    #[test]
+    fn test_uses_do_not_replace_what_another_program_wrote() {
+        let (mut mgr, id, _dir, path) = manager_with_file();
+        let mut other = ComboManager::new(ComboStorage::new(path.clone())).unwrap();
+        other.create_group("Work".into(), "".into()).unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+
+        mgr.record_use(id);
+        mgr.save_uses().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+
+        // Nor do they bring back a file that is gone.
+        std::fs::remove_file(&path).unwrap();
+        mgr.save_uses().unwrap();
+        assert!(!path.exists());
+
+        // The user's next change saves them.
+        mgr.create_group("Home".into(), "".into()).unwrap();
+        assert_eq!(uses_on_disk(&path), 1);
+    }
+
+    #[test]
+    fn test_uses_of_another_instance_do_not_prevent_saving() {
+        let (mut mgr, id, _dir, path) = manager_with_file();
+        let mut other = ComboManager::new(ComboStorage::new(path.clone())).unwrap();
+        other.record_use(id);
+        other.save_uses().unwrap();
+        mgr.record_use(id);
+        mgr.record_use(id);
+        mgr.save_uses().unwrap();
+        assert_eq!(uses_on_disk(&path), 2);
+    }
+
+    #[test]
+    fn test_uses_do_not_replace_a_file_of_a_newer_version() {
+        let (_, id, _dir, path) = manager_with_file();
+        let content = std::fs::read_to_string(&path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&content).unwrap();
+        json["schemaVersion"] = 99.into();
+        json["unknown"] = "keep me".into();
+        let content = json.to_string();
+        std::fs::write(&path, &content).unwrap();
+
+        let storage = ComboStorage::new(path.clone());
+        let library = storage.load().unwrap();
+        let mut mgr = ComboManager::with_library(library, storage);
+        mgr.record_use(id);
+        mgr.save_uses().unwrap();
+        assert_eq!(mgr.get_combo(id).unwrap().use_count, 1);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
     }
 
     #[test]

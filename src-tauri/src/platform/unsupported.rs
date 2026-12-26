@@ -1,6 +1,22 @@
-//! Fallback keyboard hook for operating systems without a capture backend.
+//! Fallback for operating systems without a capture backend.
 
-use crate::platform::keyboard_hook::{KeyEvent, KeyboardHook, PlatformError};
+use crate::platform::keyboard_hook::{
+    FocusDetector, KeyEvent, KeyboardHook, PlatformError, WindowInfo,
+};
+
+/// A focus detector that knows nothing.
+#[derive(Debug, Default)]
+pub struct UnsupportedFocusDetector;
+
+impl FocusDetector for UnsupportedFocusDetector {
+    fn get_active_window_info(&self) -> Result<WindowInfo, PlatformError> {
+        Err(PlatformError::NotSupported("focus detection".into()))
+    }
+
+    fn is_supported(&self) -> bool {
+        false
+    }
+}
 
 /// A keyboard hook that never delivers events.
 #[derive(Debug, Default)]

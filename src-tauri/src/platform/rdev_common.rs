@@ -1,11 +1,9 @@
-//! Common rdev key mapping utilities shared between Linux and macOS.
+//! Translation of the events of the `rdev` crate.
 //!
-//! Both platforms use the `rdev` crate for keyboard hooking, and share
-//! identical key mapping logic.
+//! Only the hook for Linux gets events from `rdev`, but this compiles on every
+//! platform, so that it can be tested everywhere.
 
-#![cfg(any(target_os = "linux", target_os = "macos"))]
-
-use crate::platform::keyboard_hook::Key;
+use crate::platform::keyboard_hook::{Key, KeyEvent, KeyEventType, ModifierKey, ModifierTracker};
 
 /// Converts an rdev key to our internal Key representation.
 pub(crate) fn rdev_key_to_key(rdev_key: &rdev::Key) -> Key {
@@ -77,19 +75,54 @@ pub(crate) fn rdev_key_to_key(rdev_key: &rdev::Key) -> Key {
     }
 }
 
-/// Track modifier state from rdev events.
-pub(crate) fn is_modifier(key: &rdev::Key) -> bool {
-    matches!(
-        key,
-        rdev::Key::ShiftLeft
-            | rdev::Key::ShiftRight
-            | rdev::Key::ControlLeft
-            | rdev::Key::ControlRight
-            | rdev::Key::Alt
-            | rdev::Key::AltGr
-            | rdev::Key::MetaLeft
-            | rdev::Key::MetaRight
-    )
+/// Translates an event for the engine. Returns `None` for events that do not
+/// matter to it.
+///
+/// The `modifiers` have to see every event, whether the engine is interested or
+/// not. Otherwise they miss the release of a key.
+pub fn to_key_event(event: &rdev::EventType, modifiers: &ModifierTracker) -> Option<KeyEvent> {
+    use rdev::EventType;
+    let (key, event_type) = match event {
+        EventType::KeyPress(key) => (key, KeyEventType::Press),
+        EventType::KeyRelease(key) => (key, KeyEventType::Release),
+        EventType::ButtonPress(_) => {
+            let modifiers = modifiers.current();
+            return Some(KeyEvent::new(
+                Key::MouseButton,
+                KeyEventType::Press,
+                modifiers,
+            ));
+        }
+        // Scrolling does not move the cursor.
+        _ => return None,
+    };
+    let key = match key {
+        // This key only selects other characters, unlike Alt.
+        rdev::Key::AltGr => return None,
+        key => match modifier_key(key) {
+            Some(modifier) => {
+                modifiers.set(modifier, event_type == KeyEventType::Press);
+                // On its own, this key opens a launcher, which gets what is typed next.
+                if modifier != ModifierKey::Meta {
+                    return None;
+                }
+                Key::Other("Meta".into())
+            }
+            None => rdev_key_to_key(key),
+        },
+    };
+    Some(KeyEvent::new(key, event_type, modifiers.current()))
+}
+
+fn modifier_key(key: &rdev::Key) -> Option<ModifierKey> {
+    use rdev::Key as RK;
+    match key {
+        RK::ControlLeft | RK::ControlRight => Some(ModifierKey::Ctrl),
+        RK::Alt => Some(ModifierKey::Alt),
+        RK::ShiftLeft | RK::ShiftRight => Some(ModifierKey::Shift),
+        RK::MetaLeft | RK::MetaRight => Some(ModifierKey::Meta),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -109,10 +142,114 @@ mod tests {
         assert_eq!(rdev_key_to_key(&rdev::Key::F1), Key::F(1));
     }
 
+    use rdev::EventType::{ButtonPress, ButtonRelease, KeyPress, KeyRelease, MouseMove, Wheel};
+    use rdev::{Button, Key as RK};
+
+    /// Returns the keys that are pressed, with the modifiers in front of them.
+    fn pressed(events: &[rdev::EventType]) -> Vec<String> {
+        let modifiers = ModifierTracker::default();
+        let events = events.iter().filter_map(|e| to_key_event(e, &modifiers));
+        events
+            .filter(|event| event.event_type == KeyEventType::Press)
+            .map(|event| {
+                let m = event.modifiers;
+                let names = [
+                    (m.ctrl, "Ctrl+"),
+                    (m.alt, "Alt+"),
+                    (m.shift, "Shift+"),
+                    (m.meta, "Meta+"),
+                ];
+                let names = names.iter().filter(|(is_down, _)| *is_down);
+                names.map(|(_, name)| *name).collect::<String>() + &event.key.to_string()
+            })
+            .collect()
+    }
+
     #[test]
-    fn test_is_modifier() {
-        assert!(is_modifier(&rdev::Key::ShiftLeft));
-        assert!(is_modifier(&rdev::Key::ControlRight));
-        assert!(!is_modifier(&rdev::Key::KeyA));
+    fn test_modifiers_of_an_event() {
+        let cases: [(&[rdev::EventType], &[&str]); 9] = [
+            (&[KeyPress(RK::KeyA), KeyRelease(RK::KeyA)], &["a"]),
+            (
+                &[
+                    KeyPress(RK::ControlLeft),
+                    KeyPress(RK::KeyC),
+                    KeyRelease(RK::KeyC),
+                    KeyRelease(RK::ControlLeft),
+                    KeyPress(RK::KeyV),
+                ],
+                &["Ctrl+c", "v"],
+            ),
+            (
+                &[KeyPress(RK::ControlRight), KeyPress(RK::KeyC)],
+                &["Ctrl+c"],
+            ),
+            (
+                &[
+                    KeyPress(RK::Alt),
+                    KeyPress(RK::Tab),
+                    KeyRelease(RK::Alt),
+                    KeyPress(RK::KeyA),
+                ],
+                &["Alt+Tab", "a"],
+            ),
+            (&[KeyPress(RK::ShiftLeft), KeyPress(RK::KeyA)], &["Shift+a"]),
+            (
+                &[KeyPress(RK::ShiftRight), KeyPress(RK::KeyA)],
+                &["Shift+a"],
+            ),
+            // This types characters on many keyboards.
+            (&[KeyPress(RK::AltGr), KeyPress(RK::KeyE)], &["e"]),
+            (&[KeyPress(RK::AltGr), KeyRelease(RK::AltGr)], &[]),
+            // Both keys are down, and one of the releases is missing.
+            (
+                &[
+                    KeyPress(RK::ControlLeft),
+                    KeyPress(RK::ControlRight),
+                    KeyRelease(RK::ControlRight),
+                    KeyPress(RK::KeyA),
+                ],
+                &["a"],
+            ),
+        ];
+        for (events, expected) in cases {
+            assert_eq!(pressed(events), expected, "{events:?}");
+        }
+    }
+
+    #[test]
+    fn test_meta_key_is_reported_because_it_opens_a_launcher() {
+        for key in [RK::MetaLeft, RK::MetaRight] {
+            let events = [
+                KeyPress(key),
+                KeyPress(RK::KeyL),
+                KeyRelease(key),
+                KeyPress(RK::KeyA),
+            ];
+            assert_eq!(pressed(&events), ["Meta+Meta", "Meta+l", "a"]);
+        }
+    }
+
+    #[test]
+    fn test_mouse_buttons_are_reported_but_not_other_mouse_events() {
+        let events = [
+            MouseMove { x: 1.0, y: 1.0 },
+            ButtonPress(Button::Left),
+            ButtonRelease(Button::Left),
+            Wheel {
+                delta_x: 0,
+                delta_y: 1,
+            },
+            ButtonPress(Button::Unknown(8)),
+        ];
+        assert_eq!(pressed(&events), ["MouseButton", "MouseButton"]);
+    }
+
+    #[test]
+    fn test_release_of_a_key() {
+        let event = to_key_event(&KeyRelease(RK::KeyA), &ModifierTracker::default()).unwrap();
+        assert_eq!(
+            (event.key, event.event_type),
+            (Key::Char('a'), KeyEventType::Release)
+        );
     }
 }

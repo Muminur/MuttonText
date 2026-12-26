@@ -3,10 +3,12 @@ pub mod managers;
 pub mod models;
 pub mod platform;
 pub mod startup;
+pub mod usage_stats;
 pub mod utils;
 
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 
+use tauri::Manager;
 use tracing_subscriber::EnvFilter;
 
 use commands::data_commands::{BackupState, UpdateState};
@@ -47,6 +49,13 @@ pub fn run() {
              Is the HOME environment variable set?"
         ))
     });
+    // Two instances would expand everything twice and overwrite each other's files.
+    // The lock is held until the end of the process.
+    let _lock = startup::lock_data_dir(&data_dir).unwrap_or_else(|e| {
+        tracing::info!("Not starting: {}", e);
+        eprintln!("{}", startup::already_running_message(&data_dir));
+        std::process::exit(0);
+    });
     // Everything below degrades instead of failing, see `startup`.
     let data = startup::open_user_data(&data_dir);
     let mut warnings = data.warnings;
@@ -75,7 +84,12 @@ pub fn run() {
     // Always try to start the engine — rdev::listen will silently receive no
     // events if accessibility is not granted, but the AXIsProcessTrusted check
     // can be unreliable on macOS Ventura with ad-hoc signed apps.
-    let engine_manager = EngineManager::new();
+    let mut engine_manager = EngineManager::new();
+    let (used, uses) = mpsc::channel();
+    engine_manager.on_combo_used(move |id| {
+        // This only fails if the thread that counts the uses is gone.
+        let _ = used.send(id);
+    });
     warnings.extend(startup::start_engine(
         &engine_manager,
         &data.combos,
@@ -107,6 +121,19 @@ pub fn run() {
             if !recovered {
                 commands::data_commands::auto_backup(app.handle());
             }
+
+            let handle = app.handle().clone();
+            app.state::<EngineState>().set_window_check(move |label| {
+                let window = handle.get_webview_window(label);
+                // If this cannot be found out, the last event counts.
+                window.is_some_and(|window| window.is_focused().unwrap_or(true))
+            });
+
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let library = handle.state::<AppState>();
+                usage_stats::record_uses(uses, &library, usage_stats::SAVE_DELAY);
+            });
 
             Ok(())
         })
@@ -190,8 +217,15 @@ pub fn run() {
             commands::engine_commands::check_accessibility,
             commands::engine_commands::request_accessibility,
         ])
-        .run(tauri::generate_context!())
-        .unwrap_or_else(|e| exit_with_error(&format!("the window could not be opened: {e}")));
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|e| exit_with_error(&format!("the window could not be opened: {e}")))
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => usage_stats::save_uses(&app.state::<AppState>()),
+            tauri::RunEvent::WindowEvent { label, event, .. } => {
+                app.state::<EngineState>().on_window_event(&label, &event);
+            }
+            _ => {}
+        });
 }
 
 #[cfg(test)]
