@@ -66,6 +66,12 @@ impl ComboStorage {
         self.file.load_with(parse_library)
     }
 
+    /// Like `load_existing`, for a file that is already in use. This does not change
+    /// whether it can be replaced if it cannot be opened, neither now nor before.
+    pub fn reload(&self) -> Result<Option<ComboLibrary>, StorageError> {
+        self.file.reload_with(parse_library)
+    }
+
     /// The combos and groups of the loaded file that could not be read, each with
     /// the reason. The library does not have them.
     pub fn left_out(&self) -> Vec<String> {

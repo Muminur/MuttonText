@@ -28,7 +28,7 @@
 
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -210,7 +210,8 @@ struct EngineInner {
     paste_method: PasteMethod,
     /// Whether the user has excluded applications.
     has_exclusions: bool,
-    /// The labels of the windows of this application that have the focus.
+    /// The labels of the windows of this application that have the focus according
+    /// to their events, see `EngineManager::set_window_check`.
     focused_windows: HashSet<String>,
 }
 
@@ -225,7 +226,12 @@ struct Shared {
     inner: Mutex<EngineInner>,
     output: Mutex<Output>,
     active_app: ActiveApp,
+    /// See `EngineManager::set_window_check`.
+    is_window_focused: OnceLock<IsWindowFocused>,
 }
+
+/// Returns whether the window with this label has the focus.
+type IsWindowFocused = Box<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// Is called with the ID of every combo that is used.
 type OnComboUsed = Arc<dyn Fn(uuid::Uuid) + Send + Sync>;
@@ -286,15 +292,17 @@ impl Shared {
 
     /// Starts an expansion if `word` ends with a keyword. Called by the hook.
     fn on_word(self: &Arc<Self>, word: &str, on_combo_used: Option<&OnComboUsed>) {
-        // After a panic, it is not certain that the excluded applications are known.
-        let Ok(inner) = self.inner() else { return };
-        // What the user types in the windows of this application is not expanded.
-        if inner.status != EngineStatus::Running || !inner.focused_windows.is_empty() {
-            return;
-        }
-        let Some(matched) = inner.pipeline.process_buffer(word, None) else {
+        let Some(pipeline) = self.active_pipeline() else {
             return;
         };
+        // Without the lock: a panic would make the engine unusable for the commands.
+        let Some(matched) = pipeline.process_buffer(word, None) else {
+            return;
+        };
+        let Ok(inner) = self.inner() else { return };
+        if inner.status != EngineStatus::Running {
+            return;
+        }
         // From here on, the keys of the user and of the engine are kept apart. This
         // has to come before anything that takes time.
         let Some(suppression) = inner.input_manager.suppress(word) else {
@@ -303,9 +311,10 @@ impl Shared {
         let expansion = Expansion {
             shared: self.clone(),
             matched,
-            pipeline: inner.pipeline.clone(),
+            pipeline,
             paste: uses_paste(inner.paste_method, cfg!(target_os = "macos")),
             has_exclusions: inner.has_exclusions,
+            focused_windows: inner.focused_windows.clone(),
             suppression,
         };
         drop(inner);
@@ -323,6 +332,25 @@ impl Shared {
         }
     }
 
+    /// Returns `None` if nothing can be expanded at the moment.
+    fn active_pipeline(&self) -> Option<Arc<ExpansionPipeline>> {
+        // After a panic, it is not certain that the excluded applications are known.
+        let inner = self.inner().ok()?;
+        let may_be_own_window = !inner.focused_windows.is_empty();
+        let is_active = inner.status == EngineStatus::Running
+            && (!may_be_own_window || self.is_window_focused.get().is_some());
+        is_active.then(|| inner.pipeline.clone())
+    }
+
+    /// Returns whether one of these windows really has the focus. This can wait for
+    /// the main thread, so it must not be called with a lock or by the hook.
+    fn has_focus(&self, windows: &HashSet<String>) -> bool {
+        match self.is_window_focused.get() {
+            Some(is_focused) => windows.iter().any(|label| is_focused(label)),
+            None => !windows.is_empty(),
+        }
+    }
+
     #[cfg(test)]
     fn is_expanding(&self) -> bool {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -337,6 +365,8 @@ struct Expansion {
     pipeline: Arc<ExpansionPipeline>,
     paste: bool,
     has_exclusions: bool,
+    /// The windows of this application that should have the focus.
+    focused_windows: HashSet<String>,
     suppression: Suppression,
 }
 
@@ -344,6 +374,10 @@ impl Expansion {
     /// Returns `None` if nothing was expanded. The input works again afterwards.
     fn run(mut self) -> Option<ExpansionResult> {
         let result = catch_unwind(AssertUnwindSafe(|| {
+            // What the user types in the windows of this application is not expanded.
+            if self.shared.has_focus(&self.focused_windows) {
+                return None;
+            }
             let is_excluded = |app: &str| self.pipeline.matcher().is_app_excluded(app);
             let active_app = &self.shared.active_app;
             if self.has_exclusions && !active_app.allows_expansion(is_excluded) {
@@ -352,6 +386,10 @@ impl Expansion {
             }
             match self.replace() {
                 Ok(result) => Some(result),
+                Err(e @ SubstitutionError::Interrupted) => {
+                    tracing::debug!("Nothing is replaced: {}", e);
+                    None
+                }
                 Err(e) => {
                     tracing::error!("Substitution failed: {}", e);
                     None
@@ -403,7 +441,17 @@ struct AnnouncedKeyboard<'a> {
 }
 
 impl Keyboard for AnnouncedKeyboard<'_> {
+    fn wait_for_application(&mut self) {
+        self.keyboard.wait_for_application();
+    }
+
     fn delete_backwards(&mut self, count: usize) -> Result<(), SubstitutionError> {
+        self.wait_for_application();
+        // This has to be the last moment: finding out the active application or
+        // reading the clipboard can take longer than typing the next characters.
+        if !self.suppression.is_word_in_place() {
+            return Err(SubstitutionError::Interrupted);
+        }
         self.suppression.expect_backspace(count);
         self.keyboard.delete_backwards(count)?;
         self.suppression.set_replaced();
@@ -455,6 +503,7 @@ impl EngineManager {
                 inner: Mutex::new(inner),
                 output: Mutex::new(output),
                 active_app: ActiveApp::new(parts.focus_detector),
+                is_window_focused: OnceLock::new(),
             }),
             on_combo_used: None,
         }
@@ -596,6 +645,19 @@ impl EngineManager {
         }
     }
 
+    /// Registers a function that returns whether a window of this application really
+    /// has the focus. If the system does not say that a window has lost it, for
+    /// example because the window was hidden, nothing would be expanded any more.
+    ///
+    /// It is called on the thread of an expansion, without any lock, and only if a
+    /// window should have the focus. Only the first call of this has an effect.
+    pub fn set_window_check<F>(&self, is_focused: F)
+    where
+        F: Fn(&str) -> bool + Send + Sync + 'static,
+    {
+        let _ = self.shared.is_window_focused.set(Box::new(is_focused));
+    }
+
     /// Returns whether applications can be excluded on this platform.
     pub fn supports_exclusions(&self) -> bool {
         self.shared.active_app.is_supported()
@@ -603,12 +665,18 @@ impl EngineManager {
 
     /// Returns messages for the user about what does not work at the moment.
     pub fn warnings(&self) -> Vec<String> {
-        let status = self.status();
-        let failure = match status {
+        let failure = match self.status() {
             Ok(EngineStatus::Failed(reason)) => {
                 Some(format!("Text expansion does not work: {reason}."))
             }
-            _ => None,
+            Ok(_) => None,
+            Err(e) => {
+                tracing::error!("The engine is not available: {}", e);
+                Some(
+                    "Text expansion does not work after an internal error. Restart MuttonText."
+                        .into(),
+                )
+            }
         };
         let problem = self.shared.active_app.problem();
         failure.into_iter().chain(problem).collect()
@@ -725,11 +793,16 @@ mod tests {
 
     impl TestEngine {
         fn new(combos: &[Combo]) -> Self {
-            Self::with_parts(combos, None, |_| Ok(()))
+            Self::with_parts(combos, None, || {}, |_| Ok(()))
         }
 
         fn with_detector(combos: &[Combo], detector: impl FocusDetector + 'static) -> Self {
-            Self::with_parts(combos, Some(Box::new(detector)), |_| Ok(()))
+            Self::with_parts(combos, Some(Box::new(detector)), || {}, |_| Ok(()))
+        }
+
+        /// `on_wait` is called right before the keyword is deleted.
+        fn with_waiting(combos: &[Combo], on_wait: impl FnMut() + Send + 'static) -> Self {
+            Self::with_parts(combos, None, on_wait, |_| Ok(()))
         }
 
         /// `on_press` is called before a key is pressed, which it can prevent.
@@ -737,12 +810,13 @@ mod tests {
             combos: &[Combo],
             on_press: impl FnMut(&Pressed) -> Result<(), SubstitutionError> + Send + 'static,
         ) -> Self {
-            Self::with_parts(combos, None, on_press)
+            Self::with_parts(combos, None, || {}, on_press)
         }
 
         fn with_parts(
             combos: &[Combo],
             detector: Option<Box<dyn FocusDetector>>,
+            on_wait: impl FnMut() + Send + 'static,
             mut on_press: impl FnMut(&Pressed) -> Result<(), SubstitutionError> + Send + 'static,
         ) -> Self {
             let hook = MockKeyboardHook::new();
@@ -755,6 +829,7 @@ mod tests {
                     echo(&echo_hook, pressed);
                     Ok(())
                 })),
+                on_wait: Some(Box::new(on_wait)),
                 clipboard: clipboard.clone(),
                 ..Default::default()
             };
@@ -1017,7 +1092,9 @@ mod tests {
         // The keys during the query, the application, and what happens then
         for (during, app, expected, next) in [
             ("", "Editor", pasted(3, "Bye"), pasted(3, "Bye")),
-            ("natur", "Editor", pasted(3, "Bye"), vec![]),
+            // Deleting three characters would leave "signa".
+            ("natur", "Editor", vec![], vec![]),
+            ("nal ", "Editor", vec![], pasted(3, "Bye")),
             ("natur", "Vault", vec![], vec![]),
             ("nal ", "Vault", vec![], pasted(3, "Bye")),
         ] {
@@ -1054,6 +1131,42 @@ mod tests {
         }
     }
 
+    /// The application would delete something else than the keyword.
+    #[test]
+    fn test_keyword_is_kept_if_the_cursor_has_moved() {
+        type Action = fn(&TestEngine);
+        let actions: [(&str, Action); 5] = [
+            ("click", |test| {
+                let click = rdev::EventType::ButtonPress(rdev::Button::Left);
+                test.hook.inject_rdev_event(click);
+            }),
+            ("arrow", |test| press(&test.hook, Key::Left)),
+            ("backspace", |test| press(&test.hook, Key::Backspace)),
+            ("shortcut", |test| shortcut(&test.hook, RK::Tab)),
+            ("window of this application", |test| {
+                test.engine.set_own_window_focused("main", true);
+                test.engine.set_own_window_focused("main", false);
+            }),
+        ];
+        for (name, action) in actions {
+            let (is_waiting, waiting) = channel();
+            let (go_on, continued) = channel::<()>();
+            let test = TestEngine::with_waiting(&[combo("sig", "Bye")], move || {
+                is_waiting.send(()).unwrap();
+                let _ = continued.recv_timeout(TIMEOUT);
+            });
+            "sig".chars().for_each(|c| type_char(&test.hook, c));
+            waiting.recv_timeout(TIMEOUT).unwrap();
+            action(&test);
+            drop(go_on);
+            wait_until("the end", || !test.is_expanding());
+            assert_eq!(test.type_text(""), [], "{name}");
+            assert_eq!(test.clipboard.text().as_deref(), Some("old"), "{name}");
+            test.type_text(" ");
+            assert!(test.used.try_recv().is_err(), "{name}");
+        }
+    }
+
     #[test]
     fn test_nothing_is_expanded_in_the_own_windows() {
         let test = TestEngine::new(&[combo("sig", "Bye")]);
@@ -1073,6 +1186,29 @@ mod tests {
         test.engine.set_own_window_focused("main", false);
         assert_eq!(test.type_text("sig"), pasted(3, "Bye"));
         assert_eq!(test.focus.queries(), 0);
+    }
+
+    /// Some systems do not say that a window has lost the focus if it is hidden.
+    #[test]
+    fn test_missed_event_does_not_disable_the_expansion() {
+        let test = TestEngine::new(&[combo("sig", "Bye")]);
+        let focused = Arc::new(Mutex::new(vec!["main", "picker"]));
+        let (windows, shared) = (focused.clone(), test.engine.shared.clone());
+        test.engine.set_window_check(move |label| {
+            // This waits for the main thread, which may be waiting for the engine.
+            assert!(shared.inner.try_lock().is_ok());
+            windows.lock().unwrap().contains(&label)
+        });
+        test.engine.set_own_window_focused("main", true);
+        test.engine.set_own_window_focused("picker", true);
+        assert_eq!(test.type_text(" sig"), []);
+        focused.lock().unwrap().remove(0);
+        assert_eq!(test.type_text(" sig"), []);
+        focused.lock().unwrap().clear();
+        assert_eq!(test.type_text(" sig"), pasted(3, "Bye"));
+        // The windows can be used again.
+        focused.lock().unwrap().push("main");
+        assert_eq!(test.type_text(" sig"), []);
     }
 
     // ── Pausing, stopping and failing ─────────────────────────────
@@ -1154,6 +1290,16 @@ mod tests {
             assert_eq!(test.engine.warnings(), Vec::<String>::new(), "{name}");
         }
         assert_eq!(test.status(), EngineStatus::Stopped);
+    }
+
+    #[test]
+    fn test_panic_in_the_engine_is_reported() {
+        let test = TestEngine::new(&[combo("sig", "Bye")]);
+        test.engine.break_for_testing();
+        assert_eq!(test.type_text("sig"), []);
+        let warnings = test.engine.warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("Restart MuttonText"), "{warnings:?}");
     }
 
     #[test]

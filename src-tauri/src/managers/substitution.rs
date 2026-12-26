@@ -19,6 +19,10 @@ const MAX_KEYWORD_LENGTH: usize = 256;
 /// Maximum allowed snippet size to prevent excessive keystroke simulation.
 const MAX_SNIPPET_SIZE: usize = 100_000;
 
+/// Longest text, in characters, that is typed although it should be pasted. It takes
+/// about ten seconds.
+const MAX_FALLBACK_LENGTH: usize = 1_000;
+
 /// Longest way back to the position of the cursor. It takes several seconds.
 const MAX_CURSOR_STEPS: usize = 1_000;
 
@@ -44,6 +48,8 @@ pub enum SubstitutionError {
     FocusLost,
     #[error("Substitution timed out after {0} seconds")]
     Timeout(u64),
+    #[error("The user went on before the keyword was replaced")]
+    Interrupted,
 }
 
 impl From<ProcessError> for SubstitutionError {
@@ -433,10 +439,7 @@ fn xdotool_timeout(keys: usize, config: &SubstitutionConfig) -> Duration {
 /// external xdotool command instead of rdev's simulate which doesn't work
 /// reliably in terminals.
 ///
-/// IMPORTANT: Includes a pre-deletion delay (config.pre_deletion_delay_ms) to allow
-/// applications (especially browsers like Firefox/Chrome) to fully process the last
-/// keystroke before xdotool starts deleting. Without this delay, the first character
-/// of the keyword may remain undeleted in browser text fields.
+/// IMPORTANT: `SystemKeyboard::wait_for_application` has to come before this.
 pub fn delete_keyword_xdotool(
     count: usize,
     config: &SubstitutionConfig,
@@ -444,17 +447,7 @@ pub fn delete_keyword_xdotool(
     if count > MAX_KEYWORD_LENGTH {
         return Err(SubstitutionError::KeywordTooLong(count, MAX_KEYWORD_LENGTH));
     }
-    tracing::debug!(
-        "Deleting {} characters via xdotool backspace (with {}ms pre-deletion delay)",
-        count,
-        config.pre_deletion_delay_ms
-    );
-
-    // Wait for the target app to fully process the last keystroke
-    // This is critical for browsers (Firefox, Chrome) which have async input processing
-    if config.pre_deletion_delay_ms > 0 {
-        thread::sleep(Duration::from_millis(config.pre_deletion_delay_ms));
-    }
+    tracing::debug!("Deleting {} characters via xdotool backspace", count);
     press_key_xdotool("BackSpace", count, config)
 }
 
@@ -562,6 +555,8 @@ fn delete_keyword_osascript_macos(
 
 /// The keys that a substitution presses in the focused application.
 pub trait Keyboard: Send {
+    /// Waits until the application has processed the keys that the user pressed.
+    fn wait_for_application(&mut self) {}
     /// Deletes the characters in front of the cursor.
     fn delete_backwards(&mut self, count: usize) -> Result<(), SubstitutionError>;
     /// Pastes the content of the clipboard.
@@ -578,6 +573,15 @@ pub struct SystemKeyboard {
 }
 
 impl Keyboard for SystemKeyboard {
+    /// This is critical for browsers (Firefox, Chrome), which process the input
+    /// asynchronously. If xdotool started to delete right away, the first character
+    /// of the keyword might remain in a text field.
+    fn wait_for_application(&mut self) {
+        if cfg!(target_os = "linux") {
+            thread::sleep(Duration::from_millis(self.config.pre_deletion_delay_ms));
+        }
+    }
+
     fn delete_backwards(&mut self, count: usize) -> Result<(), SubstitutionError> {
         #[cfg(target_os = "macos")]
         {
@@ -641,9 +645,10 @@ enum Method {
 ///
 /// Pasting replaces what the user has copied. If that cannot be restored, typing
 /// is better, but only if it comes to the same: typing a line break can send a
-/// message, for example.
+/// message, for example. It must not take too long either.
 fn choose_method(text: &str, clipboard_can_be_restored: bool) -> Method {
-    let can_be_typed = text.len() <= MAX_SNIPPET_SIZE && !text.contains(char::is_control);
+    let is_short = text.chars().nth(MAX_FALLBACK_LENGTH).is_none();
+    let can_be_typed = is_short && !text.contains(char::is_control);
     if can_be_typed && !clipboard_can_be_restored {
         Method::Type
     } else {
@@ -698,6 +703,18 @@ fn cursor_steps(text: &str) -> usize {
         previous = Some(c);
     }
     steps
+}
+
+/// Returns whether `text` has characters of a script that is written from right to
+/// left, such as Hebrew and Arabic.
+fn has_right_to_left(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(c, '\u{590}'..='\u{8FF}'
+            | '\u{FB1D}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFE}'
+            | '\u{10800}'..='\u{10FFF}'
+            | '\u{1E800}'..='\u{1EFFF}')
+    })
 }
 
 /// Represents a complete substitution operation.
@@ -769,7 +786,10 @@ impl SubstitutionEngine {
         }
 
         let steps = cursor_steps(&text[replacement.cursor.unwrap_or(text.len())..]);
-        if steps > MAX_CURSOR_STEPS {
+        if steps > 0 && has_right_to_left(text) {
+            // The Left key would move the cursor forwards.
+            tracing::warn!("The cursor stays at the end of text from right to left");
+        } else if steps > MAX_CURSOR_STEPS {
             tracing::warn!(
                 "The cursor stays at the end, {} characters are too far",
                 steps
@@ -818,11 +838,15 @@ pub(crate) mod mock {
     /// Is called before a key is pressed and can fail.
     type OnPress = Box<dyn FnMut(&Pressed) -> Result<(), SubstitutionError> + Send>;
 
+    /// Is called instead of waiting for the application.
+    type OnWait = Box<dyn FnMut() + Send>;
+
     #[derive(Default)]
     pub struct MockKeyboard {
         pub pressed: Arc<Mutex<Vec<Pressed>>>,
         pub clipboard: MockClipboard,
         pub on_press: Option<OnPress>,
+        pub on_wait: Option<OnWait>,
     }
 
     impl MockKeyboard {
@@ -836,6 +860,11 @@ pub(crate) mod mock {
     }
 
     impl Keyboard for MockKeyboard {
+        fn wait_for_application(&mut self) {
+            if let Some(on_wait) = &mut self.on_wait {
+                on_wait();
+            }
+        }
         fn delete_backwards(&mut self, count: usize) -> Result<(), SubstitutionError> {
             self.press(Pressed::Delete(count))
         }
@@ -1329,6 +1358,9 @@ mod tests {
             ("a\0b", false, Method::Paste),
             (long.as_str(), false, Method::Paste),
             (long.as_str(), true, Method::Paste),
+            // Nobody can type anything else in the meantime.
+            (&long[..MAX_FALLBACK_LENGTH], false, Method::Type),
+            (&long[..MAX_FALLBACK_LENGTH + 1], false, Method::Paste),
         ] {
             let method = choose_method(text, clipboard_can_be_restored);
             assert_eq!(method, expected, "{:.20}", text);
@@ -1382,6 +1414,22 @@ mod tests {
                 assert_eq!(pressed.len(), 3, "{text}");
                 assert_eq!(pressed[2], Pressed::Left(steps), "{text}");
             }
+        }
+    }
+
+    /// There, the Left key leads to the end of the text and not to the beginning.
+    #[test]
+    fn test_cursor_stays_at_the_end_of_text_from_right_to_left() {
+        for (before, after) in [
+            ("", "שלום"),
+            ("", "مرحبا"),
+            ("Hello ", "שלום!"),
+            ("שלום ", "!"),
+            ("", "\u{FEDF}x"),
+        ] {
+            let text = format!("{before}{after}");
+            let pressed = Run::new().substitute(true, &text, Some(before.len()));
+            assert_eq!(pressed.unwrap(), [Pressed::Delete(3), paste(&text)]);
         }
     }
 

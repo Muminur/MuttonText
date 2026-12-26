@@ -52,6 +52,8 @@ struct Expansion {
     injected: InjectedKeys,
     /// Whether the user has typed characters of the current word.
     is_word_started: bool,
+    /// Whether the user has done anything since the word was typed.
+    is_disturbed: bool,
 }
 
 /// Counts the keys that the engine presses, to tell them from those of the user.
@@ -130,6 +132,7 @@ impl InputState {
         self.is_word_incomplete = false;
         if let Some(expansion) = &mut self.expansion {
             expansion.is_word_started = false;
+            expansion.is_disturbed = true;
         }
     }
 
@@ -173,6 +176,7 @@ impl InputState {
                 return false;
             }
             expansion.is_word_started |= matches!(effect, KeyEffect::Type(_));
+            expansion.is_disturbed = true;
         }
         match effect {
             KeyEffect::NewWord => {
@@ -384,6 +388,13 @@ impl Suppression {
         }
     }
 
+    /// Returns whether the cursor is still right behind the word. If the user has
+    /// typed or clicked since then, deleting the word would delete something else.
+    pub fn is_word_in_place(&self) -> bool {
+        let state = lock_mutex(&self.shared);
+        !state.expansion.as_ref().is_some_and(|e| e.is_disturbed)
+    }
+
     /// Announces that Backspace is pressed `count` times.
     pub fn expect_backspace(&self, count: usize) {
         self.expect(|keys| keys.backspace += count);
@@ -427,7 +438,10 @@ impl Drop for Suppression {
         }
         let mut state = lock_mutex(&self.shared);
         let expansion = state.expansion.take().unwrap_or_default();
-        if self.is_replaced && !expansion.is_word_started {
+        // If a part of the text is missing, keys of the user may have been mistaken
+        // for it.
+        let is_word_started = expansion.is_word_started || expansion.injected.text > 0;
+        if self.is_replaced && !is_word_started {
             state.is_word_incomplete = false;
         }
         // If a release was missed, the modifier would be stuck. If it is really
@@ -818,6 +832,7 @@ mod tests {
             for _ in 0..3 {
                 running.press(Key::Backspace);
             }
+            assert!(suppression.is_word_in_place());
             suppression.expect_text("Bye sig");
             running.type_text("Bye sig");
             suppression.expect_left(steps_back);
@@ -834,6 +849,34 @@ mod tests {
     }
 
     #[test]
+    fn test_word_is_in_place_until_the_user_does_something() {
+        for key in [
+            Key::Char('x'),
+            Key::Space,
+            Key::Backspace,
+            Key::Left,
+            Key::MouseButton,
+        ] {
+            for hook in [MockKeyboardHook::new(), MockKeyboardHook::hardware_only()] {
+                let running = Running::with_hook(hook);
+                running.type_text("sig");
+                let suppression = running.suppress();
+                // This is no key press that does anything.
+                running.hook.inject_rdev_event(KeyPress(RK::ShiftLeft));
+                assert!(suppression.is_word_in_place(), "{key}");
+                running.press(key.clone());
+                assert!(!suppression.is_word_in_place(), "{key}");
+            }
+        }
+        // The next word goes to another window.
+        let running = Running::new();
+        running.type_text("sig");
+        let suppression = running.suppress();
+        running.manager.start_new_word();
+        assert!(!suppression.is_word_in_place());
+    }
+
+    #[test]
     fn test_user_types_while_the_engine_types() {
         // The document contains "Byxe" or "By.x" in the end.
         for (seen, buffer) in [("Byxe", ""), ("Bxy.", "sig")] {
@@ -846,6 +889,21 @@ mod tests {
             drop(suppression);
             assert_eq!(running.type_text("sig"), buffer, "{seen}");
         }
+    }
+
+    /// xdotool may leave out a character that it cannot type.
+    #[test]
+    fn test_user_types_after_an_announced_key_that_is_never_pressed() {
+        let running = Running::new();
+        running.type_text("sig");
+        let mut suppression = running.suppress();
+        suppression.expect_text("Bye");
+        // The last one could be from the engine or from the user.
+        running.type_text("Bx");
+        suppression.set_replaced();
+        drop(suppression);
+        assert_eq!(running.type_text("sig"), "");
+        assert_eq!(running.type_text(" sig"), "sig");
     }
 
     #[test]

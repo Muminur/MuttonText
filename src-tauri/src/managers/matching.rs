@@ -28,7 +28,7 @@ pub struct MatchResult {
     pub keyword: String,
     /// The snippet to expand into.
     pub snippet: String,
-    /// Length of the keyword in the buffer (for deletion).
+    /// Number of characters of the keyword in the buffer (for deletion).
     pub keyword_len: usize,
 }
 
@@ -39,10 +39,12 @@ fn is_word_boundary(c: char) -> bool {
 }
 
 /// Returns the characters of `text` in lower case, from the last to the first.
-/// Unlike `str::to_lowercase`, this does not allocate anything.
+/// Unlike `str::to_lowercase`, this does not allocate anything, and the Greek
+/// sigma is the same at the end of a word.
 #[inline]
 fn lowercase_from_end(text: &str) -> impl Iterator<Item = char> + '_ {
-    text.chars().rev().flat_map(|c| c.to_lowercase().rev())
+    let characters = text.chars().rev().flat_map(|c| c.to_lowercase().rev());
+    characters.map(|c| if c == 'ς' { 'σ' } else { c })
 }
 
 /// Indexes active combos for efficient matching against typed text buffers.
@@ -115,6 +117,21 @@ impl ComboEntry {
             typed.next()
         };
         self.mode == MatchingMode::Loose || char_before.is_none_or(is_word_boundary)
+    }
+
+    /// Returns how many characters at the end of a matching `buffer` are the
+    /// keyword. They can be fewer than in the keyword: "İ" is "i̇" in lower case,
+    /// which has two characters.
+    fn typed_len(&self, buffer: &str) -> usize {
+        let mut missing = lowercase_from_end(&self.keyword).count();
+        let mut typed = buffer.chars().rev();
+        let mut len = 0;
+        while missing > 0 {
+            let Some(c) = typed.next() else { break };
+            missing = missing.saturating_sub(c.to_lowercase().count());
+            len += 1;
+        }
+        len
     }
 }
 
@@ -194,7 +211,7 @@ impl MatcherEngine {
             combo_id: entry.id,
             keyword: entry.keyword.clone(),
             snippet: entry.snippet.clone(),
-            keyword_len: entry.keyword_len,
+            keyword_len: entry.typed_len(buffer),
         })
     }
 
@@ -304,7 +321,10 @@ mod tests {
         let found = engine.find_match(buffer, None);
         if let Some(found) = &found {
             assert_eq!(found.keyword, keyword);
-            assert_eq!(found.keyword_len, keyword.chars().count());
+            // This is what will be deleted.
+            let kept = buffer.chars().count() - found.keyword_len;
+            let deleted: String = buffer.chars().skip(kept).collect();
+            assert_eq!(lowercase(&deleted), lowercase(keyword), "{buffer:?}");
         }
         found.is_some()
     }
@@ -353,6 +373,11 @@ mod tests {
             ("ok😀", "ok😀", [yes, yes, yes, yes]),
             // The lower case of this letter has two characters.
             ("i\u{307}x", "aİx", [no, no, yes, no]),
+            ("i\u{307}x", "İx", [yes, no, yes, no]),
+            ("İx", "i\u{307}x", [yes, no, yes, no]),
+            // This one has two lower cases, depending on where it is in a word.
+            ("ΣΑΣ", "σας", [yes, no, yes, no]),
+            ("σας", "ΣΑΣ", [yes, no, yes, no]),
         ] {
             let actual = [
                 matches(Strict, false, keyword, buffer),
@@ -364,12 +389,16 @@ mod tests {
         }
     }
 
+    fn lowercase(text: &str) -> String {
+        text.to_lowercase().replace('ς', "σ")
+    }
+
     /// The definition of a match, which is slow but simple.
     fn should_match(mode: MatchingMode, case_sensitive: bool, keyword: &str, text: &str) -> bool {
         let (keyword, text) = if case_sensitive {
             (keyword.to_string(), text.to_string())
         } else {
-            (keyword.to_lowercase(), text.to_lowercase())
+            (lowercase(keyword), lowercase(text))
         };
         let is_in_word = |c: char| !c.is_whitespace() && !c.is_ascii_punctuation();
         match text.strip_suffix(&keyword) {
@@ -380,22 +409,32 @@ mod tests {
 
     #[test]
     fn test_every_short_text_matches_as_defined() {
-        // All texts with one to four of these characters
-        let characters = ["a", "B", "b", " ", ".", "é", "É"];
-        let mut texts = vec![String::new()];
-        for start in 0..400 {
-            let longer = characters.map(|c| format!("{}{c}", texts[start]));
-            texts.extend(longer);
-        }
-        for keyword in ["ab", "aB", "B", "bé", "É.b", ".a"] {
-            for mode in [Strict, Loose] {
-                for case_sensitive in [false, true] {
-                    for text in &texts[1..] {
-                        assert_eq!(
-                            matches(mode, case_sensitive, keyword, text),
-                            should_match(mode, case_sensitive, keyword, text),
-                            "{keyword:?} in {text:?}, {mode:?}, {case_sensitive}"
-                        );
+        for (characters, keywords) in [
+            (
+                ["a", "B", "b", " ", ".", "é", "É"],
+                ["ab", "aB", "B", "bé", "É.b", ".a"],
+            ),
+            (
+                ["Σ", "σ", "ς", " ", "İ", "ß", "ẞ"],
+                ["ΣΣ", "σς", "İ", "ßσ", "SS", "ẞİ"],
+            ),
+        ] {
+            // All texts with one to four of these characters
+            let mut texts = vec![String::new()];
+            for start in 0..400 {
+                let longer = characters.map(|c| format!("{}{c}", texts[start]));
+                texts.extend(longer);
+            }
+            for keyword in keywords {
+                for mode in [Strict, Loose] {
+                    for case_sensitive in [false, true] {
+                        for text in &texts[1..] {
+                            assert_eq!(
+                                matches(mode, case_sensitive, keyword, text),
+                                should_match(mode, case_sensitive, keyword, text),
+                                "{keyword:?} in {text:?}, {mode:?}, {case_sensitive}"
+                            );
+                        }
                     }
                 }
             }

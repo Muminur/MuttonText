@@ -53,6 +53,33 @@ describe("StartupWarnings", () => {
     expect(invoke).toHaveBeenCalledTimes(calls);
   });
 
+  it("asks again only after the last answer", async () => {
+    vi.useFakeTimers();
+    const answers: ((warnings: string[]) => void)[] = [];
+    vi.mocked(invoke).mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    render(<StartupWarnings />);
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    expect(invoke).toHaveBeenCalledTimes(1);
+
+    answers[0](["No display"]);
+    await act(() => vi.advanceTimersByTimeAsync(4999));
+    expect(screen.getByText("No display")).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes on after an error", async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(invoke).mockRejectedValueOnce(new Error("busy")).mockResolvedValue(["No display"]);
+    render(<StartupWarnings />);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(screen.getByText("No display")).toBeInTheDocument();
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+  });
+
   it("shows every warning until it is dismissed", async () => {
     vi.mocked(invoke).mockResolvedValue(["Library restored", "Preferences reset"]);
     render(<StartupWarnings />);

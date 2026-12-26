@@ -74,10 +74,13 @@ export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange 
         </div>
 
         <div className="space-y-2">
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          <label
+            htmlFor="excluded-app"
+            className="block text-sm font-medium text-gray-700 dark:text-gray-300"
+          >
             Excluded applications
           </label>
-          <p className="text-xs text-gray-500 dark:text-gray-400">
+          <p id="excluded-apps-note" className="text-xs text-gray-500 dark:text-gray-400">
             {exclusionsSupported
               ? "Combos will not expand in these applications."
               : "This is not available on this system yet: combos expand in every application."}
@@ -85,6 +88,8 @@ export const AdvancedTab: React.FC<AdvancedTabProps> = ({ preferences, onChange 
 
           <div className="flex gap-2">
             <input
+              id="excluded-app"
+              aria-describedby="excluded-apps-note"
               type="text"
               value={newApp}
               onChange={(e) => setNewApp(e.target.value)}

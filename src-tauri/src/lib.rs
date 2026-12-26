@@ -53,7 +53,7 @@ pub fn run() {
     // The lock is held until the end of the process.
     let _lock = startup::lock_data_dir(&data_dir).unwrap_or_else(|e| {
         tracing::info!("Not starting: {}", e);
-        eprintln!("MuttonText is already running.");
+        eprintln!("{}", startup::already_running_message(&data_dir));
         std::process::exit(0);
     });
     // Everything below degrades instead of failing, see `startup`.
@@ -121,6 +121,13 @@ pub fn run() {
             if !recovered {
                 commands::data_commands::auto_backup(app.handle());
             }
+
+            let handle = app.handle().clone();
+            app.state::<EngineState>().set_window_check(move |label| {
+                let window = handle.get_webview_window(label);
+                // If this cannot be found out, the last event counts.
+                window.is_some_and(|window| window.is_focused().unwrap_or(true))
+            });
 
             let handle = app.handle().clone();
             std::thread::spawn(move || {

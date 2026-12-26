@@ -28,6 +28,9 @@ describe("AdvancedTab", () => {
     renderTab();
     expect(await screen.findByText(note)).toBeInTheDocument();
     expect(screen.queryByText(works)).not.toBeInTheDocument();
+    // Whoever cannot see the text above the field has to know it as well.
+    const field = screen.getByRole("textbox", { name: "Excluded applications" });
+    expect(field).toHaveAccessibleDescription(note);
     expect(invoke).toHaveBeenCalledWith("get_engine_status");
   });
 

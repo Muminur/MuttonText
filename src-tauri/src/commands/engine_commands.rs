@@ -24,6 +24,15 @@ impl EngineState {
         lock(&self.engine).set_own_window_focused(label, is_focused);
     }
 
+    /// Has to be called before any window can get the focus, see
+    /// `EngineManager::set_window_check`.
+    pub fn set_window_check<F>(&self, is_focused: F)
+    where
+        F: Fn(&str) -> bool + Send + Sync + 'static,
+    {
+        lock(&self.engine).set_window_check(is_focused);
+    }
+
     /// Runs a command and returns the status after it. `what` is for the message if
     /// it fails.
     fn run(

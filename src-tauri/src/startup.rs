@@ -52,6 +52,15 @@ pub fn lock_data_dir(dir: &Path) -> Result<Option<LifecycleManager>, LifecycleEr
     }
 }
 
+/// What to tell the user if `lock_data_dir` fails.
+pub fn already_running_message(dir: &Path) -> String {
+    format!(
+        "MuttonText is already running with the data in {}. Close it first. \
+         An installed version and a development version share this data.",
+        dir.display()
+    )
+}
+
 /// Opens the files in the data directory `dir`.
 ///
 /// - Single combos or preferences that are unusable are left out, and a copy of
@@ -784,6 +793,14 @@ mod tests {
         assert!(matches!(second, Err(LifecycleError::AlreadyRunning)));
         drop(first);
         assert!(lock_data_dir(dir.path()).unwrap().is_some());
+    }
+
+    #[test]
+    fn test_message_about_another_instance_says_what_they_share() {
+        let message = already_running_message(Path::new("/home/me/.config/muttontext"));
+        assert!(message.contains("already running"), "{message}");
+        assert!(message.contains("/home/me/.config/muttontext"), "{message}");
+        assert!(message.contains("development"), "{message}");
     }
 
     #[test]

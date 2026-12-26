@@ -98,6 +98,21 @@ impl VersionedFile {
         Ok(Some(value))
     }
 
+    /// Like `load_with`, for looking at a file again that is already in use. If it
+    /// cannot be opened at the moment, that must not prevent the next `save`. And
+    /// if it could not be opened before, it still must not be replaced.
+    pub fn reload_with<T>(
+        &self,
+        parse: impl FnOnce(Value, &mut Vec<String>) -> Result<T, serde_json::Error>,
+    ) -> Result<Option<T>, StorageError> {
+        let before = self.protection.get();
+        let result = self.load_with(parse);
+        if [before, self.protection.get()].contains(&Protection::Refuse) {
+            self.protection.set(before);
+        }
+        result
+    }
+
     /// Reads the raw content. This takes no lock: the file is only ever replaced
     /// as a whole, and a file system without locks must not make it look damaged.
     fn read(&self) -> Result<Option<Vec<u8>>, StorageError> {

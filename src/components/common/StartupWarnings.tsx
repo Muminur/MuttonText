@@ -15,6 +15,7 @@ export function StartupWarnings() {
   useEffect(() => {
     let active = true;
     let failed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const update = async () => {
       try {
         const messages = await getStartupWarnings();
@@ -26,12 +27,13 @@ export function StartupWarnings() {
         if (!failed) console.error("Failed to get the startup warnings:", error);
         failed = true;
       }
+      // Not an interval: the answers could overtake each other.
+      if (active) timer = setTimeout(update, POLL_INTERVAL_MS);
     };
     update();
-    const timer = setInterval(update, POLL_INTERVAL_MS);
     return () => {
       active = false;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, []);
 

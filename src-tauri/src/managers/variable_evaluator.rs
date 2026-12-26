@@ -548,6 +548,32 @@ mod tests {
         );
     }
 
+    /// What people had in their snippets before there were variables.
+    #[test]
+    fn test_ordinary_text_is_unchanged() {
+        for text in [
+            r"C:\Users\me\new\table.txt and \\server\share",
+            r"^\s*(\d{1,3}\.){3}\d{1,3}\\?$ [#{}]+ \#\{",
+            r##"{"path": "C:\\tmp", "color": "#fff", "nested": {"a": {}}}"##,
+            r##"echo "${HOME}/$1" ${#array[@]} $(date) # a comment {"##,
+            r#"puts "Hi #{name}, #{order.id}: \#{escaped}\n""#,
+            "# Title\n## #1 {#anchor}\n- [ ] `code` **bold** [link](#a){:target}\n",
+            "one\r\ntwo\r\n\r\n",
+            "👨\u{200D}👩\u{200D}👧 𝒳 🇩🇪",
+            "שלום #{שם} مرحبا",
+            "100 % #",
+            "#{",
+            "##{{",
+        ] {
+            assert_eq!(eval(text), text);
+            // Nor does a variable change the text around it.
+            assert_eq!(
+                eval(&format!("{text} #{{clipboard}} {text}")),
+                format!("{text} clip {text}")
+            );
+        }
+    }
+
     /// Code with string interpolation, typing errors and so on.
     #[test]
     fn test_unknown_and_malformed_variables_are_unchanged() {
@@ -693,7 +719,75 @@ mod tests {
         }
     }
 
+    /// An invalid one must neither panic nor change the snippet.
+    #[test]
+    fn test_no_format_and_no_shift_panics() {
+        let mut formats = vec![
+            "%".to_string(),
+            "%%".into(),
+            "%Y%".into(),
+            "%%%".into(),
+            "% Y".into(),
+            "%\u{e9}%😀".into(),
+            "%.3f%.f%3f%9f%.9f%1f".into(),
+            "%:z%::z%:::z%#z%Z%+".into(),
+            "%99999999999999999999d".into(),
+        ];
+        for c in (0..128).map(char::from).filter(|c| *c != '}' && *c != '\\') {
+            formats.extend(["", "-", "_", "0", ".", ":", "#"].map(|flag| format!("a%{flag}{c}")));
+        }
+        for format in &formats {
+            let text = eval(&format!("<#{{dateTime:+1d:{format}}}>"));
+            assert!(text.starts_with('<') && text.ends_with('>'), "{format:?}");
+        }
+
+        let numbers = [
+            "",
+            "0",
+            "1",
+            "13",
+            "24000",
+            "99999999",
+            "9223372036854775807",
+        ];
+        // Every hour of more than a year, so that all changes of the clock are met
+        let start = NaiveDateTime::default() + TimeDelta::days(20_000);
+        let times: Vec<_> = (0..24 * 400)
+            .filter_map(|hour| {
+                let time = start + TimeDelta::hours(hour) + TimeDelta::minutes(30);
+                Local.from_local_datetime(&time).earliest()
+            })
+            .collect();
+        for unit in "smhdwMyx%é".chars() {
+            for number in numbers {
+                for sign in ["", "+", "-", "+-", "--"] {
+                    let shift = format!("{sign}{number}{unit}");
+                    eval(&format!("#{{dateTime:{shift}:%c}}"));
+                    shift_time(times[0], &shift);
+                }
+            }
+            for time in &times {
+                let shifted = shift_time(*time, &format!("1{unit}"));
+                assert_eq!(shifted.is_some(), "smhdwMy".contains(unit), "{time} {unit}");
+            }
+        }
+    }
+
     // ── Clipboard ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_something_else_on_the_clipboard_is_no_text() {
+        use crate::managers::clipboard_manager::ClipboardImage;
+        let mut clipboard = MockClipboard::default();
+        clipboard.state().image = Some(ClipboardImage {
+            width: 1,
+            height: 1,
+            rgba: vec![0; 4],
+        });
+        let mut ctx = EvalContext::new(Some(&mut clipboard), &|_| None);
+        let result = VariableEvaluator.evaluate("<#{clipboard}>", &mut ctx);
+        assert_eq!(result.unwrap().text, "<>");
+    }
 
     #[test]
     fn test_clipboard_text_is_inserted_as_it_is() {
@@ -831,6 +925,9 @@ mod tests {
             // Not in the list.
             ("#{envVar:AWS_SECRET_KEY}", "#{envVar:AWS_SECRET_KEY}"),
             ("#{envVar:user}", "#{envVar:user}"),
+            // Windows does not distinguish these, but the list does.
+            ("#{envVar:Path}", "#{envVar:Path}"),
+            ("#{envVar:PATH }", "#{envVar:PATH }"),
         ] {
             assert_eq!(eval(snippet), expected);
         }

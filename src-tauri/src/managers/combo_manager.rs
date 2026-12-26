@@ -97,9 +97,10 @@ impl ComboManager {
         if !self.has_unsaved_uses {
             return Ok(());
         }
-        let on_disk = self.storage.load()?;
+        let on_disk = self.storage.reload()?;
         let is_newer = self.storage.newer_version().is_some();
-        if is_newer || without_uses(&on_disk) != without_uses(&self.library) {
+        let is_same = on_disk.is_some_and(|l| without_uses(&l) == without_uses(&self.library));
+        if is_newer || !is_same {
             tracing::info!("The use counts are not saved, the combo library has changed");
             return Ok(());
         }
@@ -898,6 +899,40 @@ mod tests {
         std::fs::write(&path, content).unwrap();
         mgr.save_uses().unwrap();
         assert_eq!(uses_on_disk(&path), 1);
+    }
+
+    /// The file may be on a drive that is not available for a moment.
+    #[test]
+    fn test_uses_that_cannot_be_saved_do_not_prevent_the_next_change() {
+        let (mut mgr, id, _dir, path) = manager_with_file();
+        let content = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        mgr.record_use(id);
+        assert!(mgr.save_uses().is_err());
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, content).unwrap();
+        mgr.create_group("Work".into(), "".into()).unwrap();
+        assert_eq!(uses_on_disk(&path), 1);
+    }
+
+    #[test]
+    fn test_uses_do_not_allow_replacing_a_file_that_could_not_be_opened() {
+        let (mgr, id, _dir, path) = manager_with_file();
+        let content = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let storage = ComboStorage::new(path.clone());
+        assert!(storage.load().is_err());
+        let mut mgr = ComboManager::with_library(mgr.library, storage);
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, &content).unwrap();
+        mgr.record_use(id);
+        assert!(mgr.save_uses().is_err());
+        assert!(mgr.create_group("Work".into(), "".into()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), content);
     }
 
     /// For example, by a program that synchronises files between computers.

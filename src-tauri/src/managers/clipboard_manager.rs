@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use thiserror::Error;
 
@@ -24,6 +24,8 @@ pub enum ClipboardError {
     /// told apart.
     #[error("The clipboard has no content of this kind")]
     NotAvailable,
+    #[error("The program that has the content does not answer")]
+    NoAnswer,
     #[error("Failed to read clipboard: {0}")]
     ReadFailed(String),
     #[error("Failed to write to clipboard: {0}")]
@@ -101,10 +103,25 @@ impl ArboardProvider {
             arboard::Clipboard::new().map_err(|e| ClipboardError::AccessFailed(e.to_string()))?;
         Ok(Self { clipboard })
     }
+
+    fn read<T>(
+        &mut self,
+        read: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+    ) -> Result<T, ClipboardError> {
+        let started = Instant::now();
+        read(&mut self.clipboard).map_err(|e| read_error(e, started.elapsed()))
+    }
 }
 
-fn read_error(error: arboard::Error) -> ClipboardError {
+/// On Linux, arboard waits four seconds for the program that has the content. It
+/// then says the same as if there was no such content, which is known at once.
+const NO_ANSWER_AFTER: Duration = Duration::from_secs(2);
+
+fn read_error(error: arboard::Error, elapsed: Duration) -> ClipboardError {
     match error {
+        arboard::Error::ContentNotAvailable if elapsed >= NO_ANSWER_AFTER => {
+            ClipboardError::NoAnswer
+        }
         arboard::Error::ContentNotAvailable => ClipboardError::NotAvailable,
         e => ClipboardError::ReadFailed(e.to_string()),
     }
@@ -112,16 +129,16 @@ fn read_error(error: arboard::Error) -> ClipboardError {
 
 impl ClipboardProvider for ArboardProvider {
     fn read_text(&mut self) -> Result<String, ClipboardError> {
-        self.clipboard.get_text().map_err(read_error)
+        self.read(|clipboard| clipboard.get_text())
     }
 
     fn read_html(&mut self) -> Result<String, ClipboardError> {
-        let html = self.clipboard.get().html().map_err(read_error)?;
+        let html = self.read(|clipboard| clipboard.get().html())?;
         Ok(without_arboard_wrapper(&html).to_string())
     }
 
     fn read_image(&mut self) -> Result<ClipboardImage, ClipboardError> {
-        let image = self.clipboard.get_image().map_err(read_error)?;
+        let image = self.read(|clipboard| clipboard.get_image())?;
         Ok(ClipboardImage {
             width: image.width,
             height: image.height,
@@ -130,7 +147,7 @@ impl ClipboardProvider for ArboardProvider {
     }
 
     fn read_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
-        let files = self.clipboard.get().file_list().map_err(read_error)?;
+        let files = self.read(|clipboard| clipboard.get().file_list())?;
         Ok(files.into_iter().map(without_carriage_return).collect())
     }
 
@@ -191,39 +208,56 @@ enum Preserved {
 
 impl Preserved {
     fn capture(provider: &mut impl ClipboardProvider) -> Self {
+        // Each of the other formats would take as long again.
+        Self::read(provider).unwrap_or(Self::Unreadable)
+    }
+
+    /// Fails if the program that has the content does not answer.
+    fn read(provider: &mut impl ClipboardProvider) -> Result<Self, ClipboardError> {
         let mut failed = false;
         // File managers offer the paths as text as well.
-        let files = available(provider.read_files(), &mut failed).unwrap_or_default();
+        let files = available(provider.read_files(), &mut failed)?.unwrap_or_default();
         if !files.is_empty() {
-            return Self::Content(ClipboardContent::Files(files));
+            return Ok(Self::Content(ClipboardContent::Files(files)));
         }
         // Office programs offer a picture of the text, and browsers offer an HTML
         // tag for a picture.
-        let text = available(provider.read_text(), &mut failed).filter(|text| !text.is_empty());
+        let text = available(provider.read_text(), &mut failed)?.filter(|text| !text.is_empty());
         if text.is_none() {
-            if let Some(image) = available(provider.read_image(), &mut failed) {
-                return Self::Content(ClipboardContent::Image(image));
+            if let Some(image) = available(provider.read_image(), &mut failed)? {
+                return Ok(Self::Content(ClipboardContent::Image(image)));
             }
         }
-        let html = available(provider.read_html(), &mut failed).filter(|html| !html.is_empty());
-        match (html, text) {
+        let html = match available(provider.read_html(), &mut failed) {
+            // The text is better than nothing.
+            Err(_) if text.is_some() => None,
+            html => html?.filter(|html| !html.is_empty()),
+        };
+        Ok(match (html, text) {
             (Some(html), text) => Self::Content(ClipboardContent::Html { html, text }),
             (None, Some(text)) => Self::Content(ClipboardContent::Text(text)),
             (None, None) if failed => Self::Unreadable,
             (None, None) => Self::Empty,
-        }
+        })
     }
 }
 
-/// Returns `None` if there is no such content.
-fn available<T>(result: Result<T, ClipboardError>, failed: &mut bool) -> Option<T> {
+/// Returns `None` if there is no such content or if it cannot be read. Only fails
+/// with `NoAnswer`.
+fn available<T>(
+    result: Result<T, ClipboardError>,
+    failed: &mut bool,
+) -> Result<Option<T>, ClipboardError> {
     match result {
-        Ok(content) => Some(content),
-        Err(ClipboardError::NotAvailable) => None,
+        Ok(content) => Ok(Some(content)),
+        Err(ClipboardError::NotAvailable) => Ok(None),
         Err(e) => {
             tracing::debug!("Clipboard content cannot be preserved: {}", e);
             *failed = true;
-            None
+            match e {
+                ClipboardError::NoAnswer => Err(e),
+                _ => Ok(None),
+            }
         }
     }
 }
@@ -453,6 +487,8 @@ pub(crate) mod mock {
         /// The next reads or writes that fail.
         pub failing_reads: u32,
         pub failing_writes: u32,
+        /// How many reads the program with the content answers, if it hangs.
+        pub hangs_after: Option<u32>,
         pub reads: u32,
         pub writes: u32,
     }
@@ -476,6 +512,9 @@ pub(crate) mod mock {
     impl State {
         fn read<T>(&mut self, content: Option<T>) -> Result<T, ClipboardError> {
             self.reads += 1;
+            if self.hangs_after.is_some_and(|count| self.reads > count) {
+                return Err(ClipboardError::NoAnswer);
+            }
             if self.failing_reads > 0 {
                 self.failing_reads -= 1;
                 return Err(ClipboardError::ReadFailed("mock".into()));
@@ -730,6 +769,33 @@ mod tests {
         clipboard.state().failing_reads = 1;
         mgr.preserve();
         assert!(mgr.can_restore());
+    }
+
+    /// Every attempt takes several seconds.
+    #[test]
+    fn test_program_that_does_not_answer_is_asked_once() {
+        // The answered reads, and whether they are enough to preserve the text
+        for (answered, is_enough) in [(0, false), (1, false), (2, true)] {
+            let clipboard = MockClipboard::with_text("original");
+            clipboard.state().hangs_after = Some(answered);
+            let mut mgr = ClipboardManager::new(clipboard.clone());
+            mgr.preserve();
+            assert_eq!(clipboard.state().reads, answered + 1);
+            assert_eq!(mgr.can_restore(), is_enough, "{answered}");
+        }
+    }
+
+    #[test]
+    fn test_program_that_does_not_answer_is_not_an_empty_clipboard() {
+        let error = |seconds| {
+            let elapsed = Duration::from_secs(seconds);
+            read_error(arboard::Error::ContentNotAvailable, elapsed)
+        };
+        assert!(matches!(error(0), ClipboardError::NotAvailable));
+        assert!(matches!(error(4), ClipboardError::NoAnswer));
+        // This one is certain.
+        let error = read_error(arboard::Error::ConversionFailure, Duration::from_secs(4));
+        assert!(matches!(error, ClipboardError::ReadFailed(_)));
     }
 
     #[test]

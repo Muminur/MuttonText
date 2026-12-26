@@ -521,6 +521,39 @@ mod tests {
         assert_eq!(expand("bad", true, true).0, "#{combo:off}");
     }
 
+    /// With the keywords as the matcher finds them, not as they are written.
+    #[test]
+    fn test_combos_that_contain_each_other() {
+        let mut exact = make_combo("API", "exact");
+        exact.case_sensitive = true;
+        let mut disabled = make_combo("off", "disabled");
+        disabled.enabled = false;
+        let mut pipeline = ExpansionPipeline::with_defaults();
+        pipeline.load_combos(&[
+            make_combo("Aa", "a #{combo:BB}"),
+            make_combo("Bb", "b #{combo:aa}"),
+            make_combo("self", "me #{upper:SELF}"),
+            make_combo(
+                "list",
+                "#{combo:API} #{combo:api} #{combo:off} #{lower:Self}",
+            ),
+            exact,
+            disabled,
+        ]);
+        for (keyword, expected) in [
+            ("aa", "a b #{combo:aa}"),
+            ("bb", "b a #{combo:BB}"),
+            ("self", "me #{upper:SELF}"),
+            ("list", "exact #{combo:api} #{combo:off} me #{upper:self}"),
+        ] {
+            let mut keyboard = MockKeyboard::default();
+            let matched = pipeline.process_buffer(keyword, None).unwrap();
+            let clipboard = None::<&mut ClipboardManager<MockClipboard>>;
+            let result = pipeline.expand(matched, clipboard, false, &mut keyboard);
+            assert_eq!(result.unwrap().text, expected);
+        }
+    }
+
     // ── Pipeline construction tests ───────────────────────────────
 
     #[test]
