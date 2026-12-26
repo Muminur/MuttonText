@@ -44,6 +44,7 @@ use crate::managers::{
 use crate::models::preferences::PasteMethod;
 use crate::models::{Combo, Preferences};
 use crate::platform::keyboard_hook::{FocusDetector, KeyboardHook, PlatformError};
+use crate::platform::Platform;
 
 #[cfg(target_os = "linux")]
 use crate::platform::{shared_listener::SharedListenerHook, x11_focus::X11FocusDetector};
@@ -94,11 +95,14 @@ pub(crate) struct EngineParts {
     pub focus_detector: Box<dyn FocusDetector>,
     pub keyboard: Box<dyn Keyboard>,
     pub connect_clipboard: ConnectClipboard,
+    /// Decides how the text is inserted.
+    pub platform: Platform,
 }
 
 impl EngineParts {
     fn system() -> Self {
         Self {
+            platform: Platform::CURRENT,
             create_hook: Box::new(create_system_hook),
             focus_detector: create_system_focus_detector(),
             keyboard: Box::new(SystemKeyboard::default()),
@@ -107,11 +111,12 @@ impl EngineParts {
     }
 
     /// The parts for an engine that only gets the keys of `hook` and has no
-    /// clipboard.
+    /// clipboard. It behaves as on Linux, whatever the test runs on.
     #[cfg(test)]
     pub fn mock(hook: &crate::platform::mock::MockKeyboardHook) -> Self {
         let hook = hook.clone();
         Self {
+            platform: Platform::Linux,
             create_hook: Box::new(move || Box::new(hook.clone())),
             focus_detector: Box::new(crate::platform::mock::MockFocusDetector::new()),
             keyboard: Box::new(crate::managers::substitution::mock::MockKeyboard::default()),
@@ -178,11 +183,11 @@ impl SystemClipboard {
 
 /// Whether to paste snippets or to type them. There is no xdotool on macOS, where
 /// this method pastes as well.
-fn uses_paste(method: PasteMethod, is_macos: bool) -> bool {
+fn uses_paste(method: PasteMethod, platform: Platform) -> bool {
     match method {
         PasteMethod::Clipboard => true,
         PasteMethod::SimulateKeystrokes => false,
-        PasteMethod::XdotoolType => is_macos,
+        PasteMethod::XdotoolType => platform == Platform::MacOs,
     }
 }
 
@@ -207,6 +212,7 @@ struct EngineInner {
     pipeline: Arc<ExpansionPipeline>,
     /// What the user wants. `Failed` is found out when it is needed.
     status: EngineStatus,
+    platform: Platform,
     paste_method: PasteMethod,
     /// Whether the user has excluded applications.
     has_exclusions: bool,
@@ -312,7 +318,7 @@ impl Shared {
             shared: self.clone(),
             matched,
             pipeline,
-            paste: uses_paste(inner.paste_method, cfg!(target_os = "macos")),
+            paste: uses_paste(inner.paste_method, inner.platform),
             has_exclusions: inner.has_exclusions,
             focused_windows: inner.focused_windows.clone(),
             suppression,
@@ -487,7 +493,8 @@ impl EngineManager {
             input_manager: InputManager::new(),
             pipeline: Arc::new(ExpansionPipeline::with_defaults()),
             status: EngineStatus::Stopped,
-            paste_method: PasteMethod::default(),
+            platform: parts.platform,
+            paste_method: PasteMethod::default_on(parts.platform),
             has_exclusions: false,
             focused_windows: HashSet::new(),
         };
@@ -780,6 +787,12 @@ mod tests {
         }
     }
 
+    /// The preferences of a new user, on the same platform as `TestEngine::new`.
+    /// `Preferences::default` depends on the one that the test runs on.
+    fn preferences() -> Preferences {
+        Preferences::default_on(Platform::Linux)
+    }
+
     /// A running engine with mocks around it.
     struct TestEngine {
         engine: Arc<EngineManager>,
@@ -792,17 +805,23 @@ mod tests {
     }
 
     impl TestEngine {
+        /// An engine as on Linux.
         fn new(combos: &[Combo]) -> Self {
-            Self::with_parts(combos, None, || {}, |_| Ok(()))
+            Self::on(Platform::Linux, combos)
+        }
+
+        fn on(platform: Platform, combos: &[Combo]) -> Self {
+            Self::with_parts(platform, combos, None, || {}, |_| Ok(()))
         }
 
         fn with_detector(combos: &[Combo], detector: impl FocusDetector + 'static) -> Self {
-            Self::with_parts(combos, Some(Box::new(detector)), || {}, |_| Ok(()))
+            let detector = Some(Box::new(detector) as Box<dyn FocusDetector>);
+            Self::with_parts(Platform::Linux, combos, detector, || {}, |_| Ok(()))
         }
 
         /// `on_wait` is called right before the keyword is deleted.
         fn with_waiting(combos: &[Combo], on_wait: impl FnMut() + Send + 'static) -> Self {
-            Self::with_parts(combos, None, on_wait, |_| Ok(()))
+            Self::with_parts(Platform::Linux, combos, None, on_wait, |_| Ok(()))
         }
 
         /// `on_press` is called before a key is pressed, which it can prevent.
@@ -810,10 +829,11 @@ mod tests {
             combos: &[Combo],
             on_press: impl FnMut(&Pressed) -> Result<(), SubstitutionError> + Send + 'static,
         ) -> Self {
-            Self::with_parts(combos, None, || {}, on_press)
+            Self::with_parts(Platform::Linux, combos, None, || {}, on_press)
         }
 
         fn with_parts(
+            platform: Platform,
             combos: &[Combo],
             detector: Option<Box<dyn FocusDetector>>,
             on_wait: impl FnMut() + Send + 'static,
@@ -836,6 +856,7 @@ mod tests {
             let pressed = keyboard.pressed.clone();
             let connected = clipboard.clone();
             let mut engine = EngineManager::with_parts(EngineParts {
+                platform,
                 focus_detector: detector.unwrap_or_else(|| Box::new(focus.clone())),
                 keyboard: Box::new(keyboard),
                 connect_clipboard: Box::new(move || Ok(Box::new(connected.clone()))),
@@ -958,7 +979,7 @@ mod tests {
             let test = TestEngine::new(&combos);
             test.apply(Preferences {
                 paste_method,
-                ..Default::default()
+                ..preferences()
             });
             assert_eq!(test.type_text("sig").len(), 2, "{paste_method:?}");
             assert_eq!(test.type_text(" x").len(), 0, "{paste_method:?}");
@@ -971,7 +992,7 @@ mod tests {
         let test = TestEngine::new(&[combo("sig", "Bye")]);
         test.apply(Preferences {
             paste_method: PasteMethod::SimulateKeystrokes,
-            ..Default::default()
+            ..preferences()
         });
         assert_eq!(test.type_text("sig"), expected);
 
@@ -979,6 +1000,78 @@ mod tests {
         test.engine.shared.output().clipboard.connect =
             Box::new(|| Err(ClipboardError::AccessFailed("no display".into())));
         assert_eq!(test.type_text("sig"), expected);
+    }
+
+    /// How a snippet is inserted on every platform. This includes macOS, where a new
+    /// user's snippets are typed and the clipboard is not used at all.
+    #[test]
+    fn test_insertion_on_every_platform() {
+        use PasteMethod::{Clipboard, SimulateKeystrokes, XdotoolType};
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum UserClipboard {
+            Readable,
+            Unreadable,
+            Missing,
+        }
+        // The preference, if the user has changed it, and whether it means to paste
+        for (platform, method, pastes) in [
+            (Platform::Linux, None, true),
+            (Platform::Linux, Some(Clipboard), true),
+            (Platform::Linux, Some(SimulateKeystrokes), false),
+            (Platform::Linux, Some(XdotoolType), false),
+            (Platform::MacOs, None, false),
+            (Platform::MacOs, Some(Clipboard), true),
+            (Platform::MacOs, Some(SimulateKeystrokes), false),
+            (Platform::MacOs, Some(XdotoolType), true),
+            (Platform::Other, None, true),
+            (Platform::Other, Some(Clipboard), true),
+            (Platform::Other, Some(SimulateKeystrokes), false),
+            (Platform::Other, Some(XdotoolType), false),
+        ] {
+            for clipboard in [
+                UserClipboard::Readable,
+                UserClipboard::Unreadable,
+                UserClipboard::Missing,
+            ] {
+                // Typing a line break may not be the same as pasting it.
+                for (snippet, can_be_typed_instead) in [("Bye", true), ("a\nb", false)] {
+                    let test = TestEngine::on(platform, &[combo("sig", snippet)]);
+                    if let Some(paste_method) = method {
+                        test.apply(Preferences {
+                            paste_method,
+                            ..Preferences::default_on(platform)
+                        });
+                    }
+                    match clipboard {
+                        UserClipboard::Readable => {}
+                        UserClipboard::Unreadable => {
+                            test.clipboard.state().hangs_after = Some(0);
+                        }
+                        UserClipboard::Missing => {
+                            test.engine.shared.output().clipboard.connect =
+                                Box::new(|| Err(ClipboardError::AccessFailed("no display".into())));
+                        }
+                    }
+                    let is_pasted = pastes
+                        && match clipboard {
+                            UserClipboard::Readable => true,
+                            UserClipboard::Unreadable => !can_be_typed_instead,
+                            UserClipboard::Missing => false,
+                        };
+                    let expected = match is_pasted {
+                        true => Pressed::Paste(Some(snippet.into())),
+                        false => Pressed::Type(snippet.into()),
+                    };
+                    let context = format!("{platform:?} {method:?} {clipboard:?} {snippet:?}");
+                    let pressed = test.type_text("sig");
+                    assert_eq!(pressed, [Pressed::Delete(3), expected], "{context}");
+                    if !pastes {
+                        let state = test.clipboard.state();
+                        assert_eq!((state.reads, state.writes), (0, 0), "{context}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1011,7 +1104,7 @@ mod tests {
     fn test_excluded_applications() {
         let excluding = |apps: &[&str]| Preferences {
             excluded_apps: apps.iter().map(|app| app.to_string()).collect(),
-            ..Default::default()
+            ..preferences()
         };
         // The excluded applications, the active one, whether something is expanded,
         // and how often the active application was queried
@@ -1047,7 +1140,7 @@ mod tests {
         assert!(test.engine.supports_exclusions());
         test.apply(Preferences {
             excluded_apps: vec!["keepass".into()],
-            ..Default::default()
+            ..preferences()
         });
         test.set_active_app("keepass");
         test.focus.set_unsupported();
@@ -1063,7 +1156,7 @@ mod tests {
             test.apply(Preferences {
                 enabled,
                 excluded_apps: vec!["keepass".into()],
-                ..Default::default()
+                ..preferences()
             });
             assert_eq!(test.type_text("sig"), []);
             assert_eq!(test.focus.queries(), 0);
@@ -1107,7 +1200,7 @@ mod tests {
             let test = TestEngine::with_detector(&[combo("sig", "Bye")], detector);
             test.apply(Preferences {
                 excluded_apps: vec!["vault".into()],
-                ..Default::default()
+                ..preferences()
             });
             let hook = test.hook.clone();
             must_return("typing", move || {
@@ -1234,7 +1327,7 @@ mod tests {
         for enabled in [false, true] {
             test.apply(Preferences {
                 enabled,
-                ..Default::default()
+                ..preferences()
             });
         }
         assert_eq!(test.type_text("g"), []);
@@ -1366,7 +1459,7 @@ mod tests {
         let engine = test.engine.clone();
         must_return("a command during an expansion", move || {
             engine.load_combos(&[combo("new", "text")]).unwrap();
-            engine.apply_preferences(&Preferences::default()).unwrap();
+            engine.apply_preferences(&preferences()).unwrap();
             engine.pause().unwrap();
             engine.resume().unwrap();
             engine.set_own_window_focused("main", false);
@@ -1415,7 +1508,7 @@ mod tests {
             });
             while !typing.is_finished() {
                 engine.pause().unwrap();
-                engine.apply_preferences(&Preferences::default()).unwrap();
+                engine.apply_preferences(&preferences()).unwrap();
                 engine.resume().unwrap();
                 engine.restart().unwrap();
             }
@@ -1465,14 +1558,17 @@ mod tests {
     }
 
     #[test]
-    fn test_methods_that_paste() {
-        for (method, linux, macos) in [
-            (PasteMethod::Clipboard, true, true),
-            (PasteMethod::SimulateKeystrokes, false, false),
-            (PasteMethod::XdotoolType, false, true),
+    fn test_methods_that_paste_on_every_platform() {
+        use PasteMethod::{Clipboard, SimulateKeystrokes, XdotoolType};
+        for (platform, methods) in [
+            (Platform::Linux, &[Clipboard][..]),
+            (Platform::MacOs, &[Clipboard, XdotoolType]),
+            (Platform::Other, &[Clipboard]),
         ] {
-            assert_eq!(uses_paste(method, false), linux);
-            assert_eq!(uses_paste(method, true), macos);
+            for method in [Clipboard, SimulateKeystrokes, XdotoolType] {
+                let expected = methods.contains(&method);
+                assert_eq!(uses_paste(method, platform), expected, "{platform:?}");
+            }
         }
     }
 }

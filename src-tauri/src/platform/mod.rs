@@ -20,6 +20,27 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+/// The system, as far as decisions depend on it. Code that gets it as a parameter
+/// can be tested for every system on any of them, unlike `cfg!`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Linux,
+    MacOs,
+    /// There is no hook, so nothing is expanded.
+    Other,
+}
+
+impl Platform {
+    /// The one that this program was built for.
+    pub const CURRENT: Self = if cfg!(target_os = "linux") {
+        Self::Linux
+    } else if cfg!(target_os = "macos") {
+        Self::MacOs
+    } else {
+        Self::Other
+    };
+}
+
 // Re-export core types for convenience.
 pub use keyboard_hook::{
     FocusDetector, Key, KeyEvent, KeyEventType, KeyboardHook, ModifierKey, ModifierTracker,
@@ -52,6 +73,16 @@ mod tests {
         // Verify re-exports compile
         let _m = Modifiers::default();
         let _w = WindowInfo::default();
+    }
+
+    #[test]
+    fn test_current_platform() {
+        let expected = match std::env::consts::OS {
+            "linux" => Platform::Linux,
+            "macos" => Platform::MacOs,
+            _ => Platform::Other,
+        };
+        assert_eq!(Platform::CURRENT, expected);
     }
 
     #[test]
