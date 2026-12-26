@@ -1,36 +1,9 @@
-#!/bin/bash
-set -e
+#!/usr/bin/env bash
+# Quick check before pushing: the offline CI without its network-dependent steps.
+# To run it on every "git push", create an executable .git/hooks/pre-push containing:
+#   #!/bin/sh
+#   exec bash scripts/pre-push.sh
+# Arguments are ignored on purpose: git passes a remote name and URL to the hook.
+set -euo pipefail
 
-echo "🔍 Running pre-push validation..."
-
-# Change to project root
-cd "$(dirname "$0")/.."
-
-echo "📦 Checking Rust formatting..."
-cd src-tauri
-cargo fmt --check
-cd ..
-
-echo "🔎 Running Clippy..."
-cd src-tauri
-cargo clippy --all-targets --all-features -- -D warnings
-cd ..
-
-echo "🧪 Running Rust tests..."
-cd src-tauri
-cargo test --workspace
-cd ..
-
-echo "📦 Checking TypeScript..."
-npm run typecheck
-
-echo "🔎 Running ESLint..."
-npm run lint
-
-echo "🧪 Running frontend tests..."
-npm run test
-
-echo "🏗️ Building application..."
-npm run build
-
-echo "✅ All checks passed! Safe to push."
+exec bash "$(dirname -- "${BASH_SOURCE[0]}")/ci-local.sh" --no-install --offline
