@@ -1,6 +1,11 @@
 # Tutorial: Claude-Powered Dynamic Text Expansion with MuttonText
 
-This tutorial walks you through setting up Claude AI as a dynamic text expander alongside MuttonText on Ubuntu/Linux. When you're done, selecting text and typing `;;email` will instantly transform your rough notes into a polished email using Claude.
+> [!WARNING]
+> **Experimental, and not expected to work as it is.** These scripts have not been tested with a current AutoKey version. According to the source code of AutoKey 0.95.10 and 0.96.0, the supplied files need changes before a trigger can work: AutoKey does not load the abbreviations, because the `.json` files lack fields it requires (`omitTrigger` and `filter`), and it does not run the code below `if __name__ == "__main__":`. The example in Step 8 has the same problems.
+>
+> The scripts are separate from the MuttonText app. They send the text you select to the Anthropic API.
+
+This tutorial describes how the integration is meant to work on Debian and Ubuntu: you select rough notes, type `;;email` and a space, and Claude's version replaces them.
 
 ## What You'll Build
 
@@ -23,12 +28,13 @@ Four triggers, each powered by Claude:
 
 Before starting, make sure you have:
 
-- **Ubuntu 20.04+** (or any Debian-based Linux) with **X11** display server
-- **MuttonText** installed — [download here](https://github.com/Muminur/MuttonText/releases/latest)
-- **Python 3.8+** (check: `python3 --version`)
-- An **Anthropic API key** — [get one here](https://console.anthropic.com) (free tier available)
+- **Ubuntu** or another Debian-based Linux with an **X11** session
+- **Python 3** with `pip` (check: `python3 --version` and `pip --version`)
+- An **Anthropic API key** — [get one here](https://console.anthropic.com). Each use of a trigger is billed to your account
 
-> **Note:** This integration requires X11. Wayland support is not yet available due to xclip limitations.
+The scripts do not need the MuttonText app.
+
+> **Note:** This integration requires X11. Wayland is not supported.
 
 ---
 
@@ -58,7 +64,7 @@ The installer will:
 - Install `autokey-gtk` and `xclip` (system packages)
 - Install `anthropic` and `python-dotenv` (Python packages)
 - Copy the Claude scripts to AutoKey's data directory
-- Register the `;;email`, `;;tldr`, `;;reply`, `;;fix` abbreviations automatically
+- Copy the configuration files for the `;;email`, `;;tldr`, `;;reply` and `;;fix` abbreviations. The installer prints "abbreviations registered", but it does not check whether AutoKey accepts them
 - Create `~/.config/muttontext/.env` for your API key
 
 ---
@@ -91,13 +97,13 @@ AutoKey is the trigger engine that detects your `;;keywords` and fires the Claud
 autokey-gtk &
 ```
 
-You should see the AutoKey icon appear in your system tray (top-right of your desktop). AutoKey will automatically start with your system on next login.
+On most desktops, the AutoKey icon appears in the system tray. The installer does not set AutoKey to start at login; see [Troubleshooting](#autokey-doesnt-start-on-login).
 
 ---
 
 ## Step 5: Your First Expansion — `;;email`
 
-Let's test the email trigger end to end.
+This is what should happen.
 
 1. **Open a text editor** — gedit, VS Code, Mousepad, or any app where you can type
 
@@ -111,9 +117,9 @@ Let's test the email trigger end to end.
 
 3. **Select all that text** (Ctrl+A or click and drag)
 
-4. **Type `;;email`** (don't press Enter — just type the trigger)
+4. **Type `;;email` and a space.** AutoKey waits for a character after the trigger, because the configuration files set `immediate` to `false`
 
-5. **Watch what happens:**
+5. **The expected result:**
    - A notification appears: "Claude is writing your email..."
    - The trigger disappears
    - A polished email appears in its place, something like:
@@ -134,7 +140,9 @@ Let's test the email trigger end to end.
    [Your name]
    ```
 
-> **Tip:** The expansion takes 1–3 seconds while Claude generates the response. A notification lets you know it's working.
+> **Tip:** Claude needs some seconds to answer. A notification lets you know that the script is working.
+
+> **Note:** The script types the answer with AutoKey's `keyboard.send_keys`, which treats text such as `<enter>` as a key press and not as text.
 
 ---
 
@@ -145,7 +153,7 @@ Let's test the email trigger end to end.
 1. Copy a long article, email, or document
 2. Paste it into a text editor
 3. Select it all
-4. Type `;;tldr`
+4. Type `;;tldr` and a space
 
 **Example input:**
 ```
@@ -170,7 +178,7 @@ of $0.05 per share...
 ### `;;reply` — Draft a professional reply
 
 1. Select an email or message you received
-2. Type `;;reply`
+2. Type `;;reply` and a space
 
 **Example input (selected text):**
 ```
@@ -198,7 +206,7 @@ Best regards
 
 1. Type something with intentional (or accidental) errors
 2. Select it
-3. Type `;;fix`
+3. Type `;;fix` and a space
 
 **Example input:**
 ```
@@ -216,14 +224,16 @@ next week to discuss the proposal you sent last month.
 
 ## Step 7: Error Handling
 
-The integration handles common errors gracefully:
+The scripts handle only one problem themselves. In the other cases Python raises an error, the script stops, and nothing is typed:
 
 | Situation | What happens |
 |-----------|-------------|
-| Nothing selected | Notification: "No text selected." — nothing is typed |
-| No API key set | Notification: "Error" — check `~/.config/muttontext/.env` |
-| API rate limit hit | Notification: "Error" — try again in a moment |
-| xclip not installed | Notification: "No text selected." — run `sudo apt install xclip` |
+| Nothing selected | Notification: "No text selected." Nothing is typed |
+| Wrong or missing API key | The script stops with an error. Check `~/.config/muttontext/.env` |
+| API rate limit hit | The script stops with an error. Try again later |
+| xclip not installed | The script stops with an error. Run `sudo apt install xclip` |
+
+The error is reported by AutoKey, not by the scripts.
 
 ---
 
@@ -287,7 +297,7 @@ if __name__ == "__main__":
 
 3. Restart AutoKey: `pkill autokey-gtk; autokey-gtk &`
 
-4. Done — select text, type `;;formal`, Claude rewrites it.
+4. Select text, then type `;;formal` and a space.
 
 ---
 
@@ -297,15 +307,15 @@ if __name__ == "__main__":
 
 - Check AutoKey is running: look for its icon in the system tray
 - Verify scripts are in place: `ls ~/.config/autokey/data/claude-snippets/`
-- Check AutoKey logs: **AutoKey → View → Error Log**
+- Quit AutoKey and start it with `autokey-gtk --verbose` in a terminal to see its messages. "Error while loading json data" means that AutoKey did not accept a configuration file
 
 ### "No text selected" notification even when text is selected
 
 - This integration uses X11 primary selection (highlight = selected)
 - Make sure you **highlight** text with mouse or keyboard before typing the trigger
-- xclip reads the primary selection — confirming `xclip -selection primary -o` returns your text
+- Run `xclip -selection primary -o` in a terminal: it should print the text you selected
 
-### Claude returns an error / notification says Error
+### The Claude API returns an error
 
 1. Check your API key is correct:
    ```bash
@@ -327,20 +337,19 @@ if __name__ == "__main__":
 ### AutoKey doesn't start on login
 
 ```bash
-# AutoKey adds itself to startup automatically — verify:
-ls ~/.config/autostart/autokey*.desktop
-# If missing, create it:
+# The installer does not do this. To start AutoKey when you log in:
+mkdir -p ~/.config/autostart
 cp /usr/share/applications/autokey-gtk.desktop ~/.config/autostart/
 ```
 
 ---
 
-## How It Works (Technical)
+## How It Is Meant to Work (Technical)
 
 ```
 User selects text (X11 primary selection)
     ↓
-User types ;;email
+User types ;;email and a space
     ↓
 AutoKey detects ";;email" abbreviation
     ↓
@@ -361,9 +370,9 @@ notify-send shows "Done!"
 AutoKey types the response via keyboard.send_keys()
 ```
 
-**Model used:** `claude-haiku-4-5-20251001` — fast (1–3 seconds), low cost (~$0.001 per expansion)
+**Model used:** `claude-haiku-4-5-20251001`, set in `_claude_lib.py`. If the API reports that the model does not exist, replace it with a [current model](https://platform.claude.com/docs/en/about-claude/models/overview)
 
-**Privacy:** Your selected text is sent to the Anthropic API to generate a response. No data is stored locally beyond your API key in `~/.config/muttontext/.env`.
+**Privacy:** Your selected text is sent to the Anthropic API to generate a response. The scripts store nothing on your computer except your API key in `~/.config/muttontext/.env`.
 
 ---
 

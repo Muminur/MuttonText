@@ -28,7 +28,7 @@ MuttonText is a desktop app that watches for keywords you define and replaces th
 - [Features](#features)
 - [Quick start](#quick-start)
 - [Installation](#installation)
-- [Using MuttonText](#using-muttontext): [matching](#matching), [variables](#variables), [paste methods](#paste-methods), [excluded applications](#excluded-applications), [import, export and backups](#import-export-and-backups), [shortcuts](#shortcuts), [data folder](#data-folder)
+- [Using MuttonText](#using-muttontext): [matching](#matching), [groups](#groups), [paste methods](#paste-methods), [excluded applications](#excluded-applications), [import and export](#import-and-export), [backups and recovery](#backups-and-recovery), [variables (next release)](#variables), [shortcuts](#shortcuts), [data folder](#data-folder)
 - [How it works](#how-it-works)
 - [Platform support](#platform-support), [known limitations](#known-limitations) and [what is not yet available](#not-yet-available)
 - [Troubleshooting](#troubleshooting)
@@ -40,16 +40,16 @@ MuttonText is a desktop app that watches for keywords you define and replaces th
 <table>
   <tr>
     <td width="33%" valign="top"><b>⌨️ Keyword to snippet</b><br>The snippet appears as soon as you type the last character of its keyword. No trigger key is needed.</td>
-    <td width="33%" valign="top"><b>🧩 Variables</b><br>Insert the date, the time, your clipboard text or another combo with <code>#{...}</code>. <!-- verify:variables --></td>
+    <td width="33%" valign="top"><b>🧩 Variables (next release)</b><br>Insert the date, the time, your clipboard text or another combo with <code>#{...}</code>. <!-- next-release --></td>
     <td width="33%" valign="top"><b>🎯 Strict or loose matching</b><br>Choose for each combo: only when the keyword stands alone, or also at the end of a longer word.</td>
   </tr>
   <tr>
-    <td valign="top"><b>🗂️ Groups</b><br>Keep combos in named groups, filter the list by group, and search names, keywords and snippets.</td>
-    <td valign="top"><b>🔁 Import and export</b><br>Import from Beeftext, TextExpander CSV or MuttonText JSON. <!-- verify:import --> Export to JSON or CSV.</td>
-    <td valign="top"><b>💾 Backups</b><br>Save a backup, restore it later, and limit how many are kept. <!-- verify:backup --></td>
+    <td valign="top"><b>🗂️ Groups</b><br>Keep combos in named groups, switch a whole group on or off, and search names, keywords and snippets.</td>
+    <td valign="top"><b>🔁 Import and export</b><br>Import from Beeftext, TextExpander CSV or MuttonText JSON. Export to JSON or CSV.</td>
+    <td valign="top"><b>💾 Backups and recovery</b><br>Automatic and manual backups. If the library file is damaged, the newest backup is restored at startup.</td>
   </tr>
   <tr>
-    <td valign="top"><b>🚫 Excluded applications</b><br>On Linux with X11, list the apps where keywords must not expand. <!-- verify:exclusions --></td>
+    <td valign="top"><b>🚫 Excluded applications</b><br>On Linux with X11, list the apps where keywords should not expand.</td>
     <td valign="top"><b>🎨 Light and dark themes</b><br>Pick light or dark, or follow the system setting.</td>
     <td valign="top"><b>🔒 Local data</b><br>No account and no telemetry. The app's only network request is the update check you start yourself.</td>
   </tr>
@@ -149,55 +149,81 @@ A combo expands on the last character of its keyword, so you do not type a space
 | **Strict** (default) | The keyword is all you have typed since the last space or symbol | `eml` yes, `xeml` no       |
 | **Loose**            | Your typing ends with the keyword, even inside a longer word     | `eml` yes, `xeml` also yes |
 
-- Use at least two characters, and only **letters and digits**. A keyword with punctuation, such as `;sig`, never expands.
+- A keyword needs at least two characters and no spaces. Use only **letters and digits**: MuttonText does not recognise other characters, so `;sig` never expands. The combo editor warns you about such keywords.
 - Avoid the beginnings of real words. The keyword `sig` would also expand while you type `signature`.
+- Two enabled combos cannot share a keyword. A duplicated combo therefore starts disabled.
 - To turn one combo off, right-click it and choose **Disable**. To pause them all, untick **Enable snippet expansion** in Preferences → Behavior.
 
-### Variables
+### Groups
 
-Variables are filled in at the moment a combo expands. <!-- verify:variables --> Type them in the snippet, or pick them from **Insert Variable** in the combo editor.
-
-| Variable                            | Inserts                                                        | Example               |
-| ----------------------------------- | -------------------------------------------------------------- | --------------------- |
-| `#{date}` <!-- verify:variables --> | Today's date                                                   | `2026-03-14`          |
-| `#{time}`                           | The current time                                               | `09:26:53`            |
-| `#{dateTime}`                       | Date and time                                                  | `2026-03-14 09:26:53` |
-| `#{dateTime:%d %B %Y}`              | Date or time in your own format                                | `14 March 2026`       |
-| `#{dateTime:+7d:%Y-%m-%d}`          | The same, shifted                                              | `2026-03-21`          |
-| `#{clipboard}`                      | The text on your clipboard                                     |                       |
-| `#{combo:mysig}`                    | The snippet of the combo `mysig`, with its variables filled in |                       |
-| `#{upper:mysig}`, `#{lower:mysig}`  | The same, in upper or lower case                               |                       |
-| `#{envVar:USER}`                    | An environment variable                                        | `alex`                |
-
-- **Formats** use [strftime codes](https://docs.rs/chrono/latest/chrono/format/strftime/index.html). A colon separates parameters, so write `%R` for hours and minutes, or `%T` to add seconds. <!-- verify:variables-colon -->
-- **Shifts** are a sign, a number and a unit: `s`, `m`, `h`, `d`, `w`, `M` (30 days) or `y` (365 days). For example, `-2h` or `+1w`. <!-- verify:variables -->
-- **Environment variables** are limited to a fixed list that includes `HOME`, `USER`, `LANG`, `SHELL` and `HOSTNAME`. <!-- verify:variables -->
-
-The menu also offers cursor, input, key, shortcut, delay and shell variables. Those are [not available yet](#not-yet-available). <!-- verify:variables-actions -->
+A combo expands only if both the combo **and its group** are enabled. Right-click a group in the sidebar to edit, disable or delete it. Disabling a group does not change the switches of its combos, so they work as before once you enable it again. If you delete a group, its combos move to the default group, switched off if the group was disabled.
 
 ### Paste methods
 
-If a snippet does not arrive correctly in some app, try another method in Preferences → Advanced. <!-- verify:paste-labels -->
+If a snippet does not arrive correctly in some app, try another method in Preferences → Advanced.
 
-| Option in the app                     | On Linux                                                   | On macOS                                                                   |
-| ------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- |
-| **Clipboard**                         | **Default.** Pastes, then restores your clipboard text     | Pastes, then restores your clipboard text                                  |
-| **Simulate keystrokes**               | Avoid it: it can type the wrong characters                 | **Default.** Types the snippet character by character                      |
-| **AppleScript paste (System Events)** | Types the snippet with `xdotool type`; useful in terminals | Pastes, and leaves the snippet on your clipboard <!-- verify:clipboard --> |
+| Option in the app                     | On Linux                                                   | On macOS                                              |
+| ------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------- |
+| **Clipboard**                         | **Default.** Pastes, then restores your clipboard text     | Pastes, then restores your clipboard text             |
+| **Simulate keystrokes**               | Types the snippet with `xdotool type`; useful in terminals | **Default.** Types the snippet character by character |
+| **AppleScript paste (System Events)** | The same as **Simulate keystrokes**                        | Pastes, and leaves the snippet on your clipboard      |
 
 ### Excluded applications
 
-On Linux with X11, combos do not expand in the apps you list under Preferences → Advanced. <!-- verify:exclusions --> The list starts empty, so add your password manager yourself.
+On Linux with X11, combos do not expand in the apps you list under Preferences → Advanced. The list starts empty, so add your password manager yourself.
 
-An entry matches any app whose window class contains it, ignoring case. <!-- verify:exclusions --> To find the class, run `xprop WM_CLASS`, click the window, and use the second value. MuttonText itself needs `/usr/bin/xprop` for this, and without it exclusions have no effect. Install `x11-utils` on Debian and Ubuntu, or `xprop` on Fedora.
+An entry matches any app whose window class contains it, ignoring case. To find the class, run `xprop WM_CLASS`, click the window, and use the second value.
 
-### Import, export and backups
+> [!WARNING]
+> Do not rely on this list to protect passwords. MuttonText needs `xdotool` and `/usr/bin/xprop` to find out which app is active, and **if it cannot, it expands anyway**. <!-- next-release --> `xprop` is in `x11-utils` on Debian and Ubuntu, and in `xprop` on Fedora. On macOS the list has no effect.
 
-All three are in the **File** menu.
+### Import and export
 
-- **Import** reads Beeftext JSON, Beeftext CSV, TextExpander CSV and MuttonText JSON files up to 10 MB, and detects the format for you. <!-- verify:import --> If a keyword already exists, you can skip the imported combo, overwrite yours, or rename the imported one. <!-- verify:import --> Renaming adds `-imported` to the keyword. <!-- verify:import-rename --> Keywords with punctuation, including that ending, do not expand until you change them.
-- **Export** writes MuttonText JSON (all combos and groups), TextExpander CSV (keyword, snippet and name) or Cheatsheet CSV (group, keyword, name and description, without the snippets).
-- **Backups** can be created, restored and deleted. <!-- verify:backup --> Restoring one replaces your current combos and groups. <!-- verify:backup --> Set how many to keep, from 1 to 100, in Preferences → Data. <!-- verify:backup -->
+Both are in the **File** menu.
+
+**Import** reads Beeftext JSON, Beeftext CSV, TextExpander CSV and MuttonText JSON files up to 10 MB, and detects the format for you. Entries that are not valid are skipped and listed. If a keyword already exists in your library, you choose what happens:
+
+| Option                 | Result                                                                      |
+| ---------------------- | --------------------------------------------------------------------------- |
+| **Skip duplicates**    | Your combo stays, and the imported one is left out                          |
+| **Overwrite existing** | The imported combo replaces yours                                           |
+| **Rename imported**    | Both stay, and the imported keyword gets a number: `mysig` becomes `mysig2` |
+
+After a rename, `mysig2` cannot expand while `mysig` is enabled, because `mysig` expands before you can type the `2`. Give one of them a different keyword, or disable one.
+
+**Export** writes MuttonText JSON (all combos and groups), TextExpander CSV (keyword, snippet and name) or Cheatsheet CSV (group, keyword, name and description, without the snippets).
+
+### Backups and recovery
+
+A backup contains your combos, groups and preferences. Open **File → Backups…** to create, restore or delete one. Restoring a backup replaces your current library and preferences, but MuttonText backs them up first, so you can go back.
+
+**Automatic backups** are on by default. MuttonText makes one at startup or after a change if the last backup is at least 24 hours old, and keeps the 10 newest backups. You can change both numbers, or turn automatic backups off, in Preferences → Data.
+
+**If a data file is damaged,** MuttonText still starts. It keeps the damaged file as `<name>.corrupt-<time>`, restores your library from the newest usable backup, and explains what happened in a yellow banner. Damaged preferences are reset to the defaults, including the list of excluded applications.
+
+### Variables
+
+> [!NOTE]
+> **Coming in the next release.** The current version inserts `#{...}` exactly as you wrote it, although the combo editor already has an **Insert Variable** menu. This section describes what the next release will do. <!-- next-release -->
+
+| Variable                           | Inserts                                                           | Example               |
+| ---------------------------------- | ----------------------------------------------------------------- | --------------------- |
+| `#{date}`                          | Today's date                                                      | `2026-03-14`          |
+| `#{time}`                          | The current time                                                  | `09:26:53`            |
+| `#{dateTime}`                      | Date and time                                                     | `2026-03-14 09:26:53` |
+| `#{dateTime:%d.%m.%Y %H:%M}`       | Date or time in your own format                                   | `14.03.2026 09:26`    |
+| `#{dateTime:+1d}`                  | Date and time, shifted                                            | `2026-03-15 09:26:53` |
+| `#{dateTime:+1d:%Y-%m-%d}`         | Shifted, in your own format                                       | `2026-03-15`          |
+| `#{clipboard}`                     | The text on your clipboard                                        |                       |
+| `#{combo:mysig}`                   | The snippet of the combo `mysig`                                  |                       |
+| `#{upper:mysig}`, `#{lower:mysig}` | The same, in upper or lower case                                  |                       |
+| `#{cursor}`                        | Nothing; the text cursor is placed here after the snippet arrives |                       |
+| `#{envVar:USER}`                   | An environment variable                                           | `alex`                |
+
+- **Formats** use [strftime codes](https://docs.rs/chrono/latest/chrono/format/strftime/index.html) and may contain colons.
+- **Shifts** are a sign, a number and a unit: `s`, `m` (minutes), `h`, `d`, `w`, `M` (months) or `y`. For example, `-2h` or `+1w`.
+- **Environment variables** are limited to `HOME`, `USER`, `USERNAME`, `LANG`, `SHELL`, `TERM`, `PATH`, `COMPUTERNAME`, `HOSTNAME`, `OS`, `PROCESSOR_ARCHITECTURE`, `TMP`, `TEMP` and `TMPDIR`.
+- **To insert a variable's text itself,** put a backslash in front: `\#{date}` inserts `#{date}`. Anything MuttonText does not understand, such as `#{foo}`, stays as it is.
 
 ### Shortcuts
 
@@ -213,7 +239,7 @@ All three are in the **File** menu.
 - Linux: `~/.config/muttontext/`, or `$XDG_CONFIG_HOME/muttontext/` if you have set that variable
 - macOS: `~/Library/Application Support/muttontext/`
 
-It holds `combos.json`, `preferences.json` and a `backups` folder. The optional [AutoKey integration](#integrations) also keeps its API key file in `~/.config/muttontext/`.
+It holds `combos.json`, `preferences.json` and a `backups` folder, plus copies of files that were damaged (`.corrupt-<time>`) or converted from an older version (`.v1.bak`). The optional [AutoKey integration](#integrations) also keeps its API key file in `~/.config/muttontext/`.
 
 ## How it works
 
@@ -226,17 +252,13 @@ flowchart TD
     letter -- "No" --> clear["Clear the buffer"]
     letter -- "Yes" --> buffer["Add it to the buffer"]
     buffer --> found{{"Keyword match,<br/>app not excluded?"}}
-    found -- "Yes" --> vars["Fill in variables"]
+    found -- "Yes" --> erase["Erase the keyword<br/>with Backspace"]
     found -- "No" --> next["Wait for<br/>the next key"]
     clear --> next
-    vars --> erase["Erase the keyword<br/>with Backspace"]
     erase --> method{{"Paste method?"}}
     method -- "Clipboard" --> paste["Paste, then restore<br/>clipboard text"]
     method -- "Keystrokes" --> typed["Type the snippet"]
 ```
-
-<!-- verify:variables (diagram step "Fill in variables") -->
-<!-- verify:exclusions (diagram step "app not excluded") -->
 
 The window is a React app. It talks to a Rust backend, which owns the data and does the typing.
 
@@ -262,13 +284,13 @@ flowchart TB
 
 ## Platform support
 
-| Platform                 | Install                     | Key capture                    | Excluded applications                                     |
-| ------------------------ | --------------------------- | ------------------------------ | --------------------------------------------------------- |
-| Linux, X11 (x86_64)      | ✅ `.deb`, `.rpm`, AppImage | ✅ Yes                         | ✅ Yes <!-- verify:exclusions -->                         |
-| Linux, Wayland (x86_64)  | ✅ Same packages            | ⚠️ Only in apps using XWayland | ⚠️ Only in apps using XWayland <!-- verify:exclusions --> |
-| macOS 12+, Apple Silicon | ✅ `.dmg`                   | ✅ With both permissions       | ❌ No effect                                              |
-| macOS, Intel             | ❌ No build                 | Not tested                     | ❌ No effect                                              |
-| Windows                  | ❌ No build                 | ❌ No                          | ❌ No                                                     |
+| Platform                 | Install                     | Key capture                    | Excluded applications          |
+| ------------------------ | --------------------------- | ------------------------------ | ------------------------------ |
+| Linux, X11 (x86_64)      | ✅ `.deb`, `.rpm`, AppImage | ✅ Yes                         | ✅ Yes                         |
+| Linux, Wayland (x86_64)  | ✅ Same packages            | ⚠️ Only in apps using XWayland | ⚠️ Only in apps using XWayland |
+| macOS 12+, Apple Silicon | ✅ `.dmg`                   | ✅ With both permissions       | ❌ No effect                   |
+| macOS, Intel             | ❌ No build                 | Not tested                     | ❌ No effect                   |
+| Windows                  | ❌ No build                 | ❌ No                          | ❌ No                          |
 
 ## Known limitations
 
@@ -276,9 +298,13 @@ flowchart TB
 - **Keywords follow the US QWERTY layout.** MuttonText reads the position of letter and digit keys and ignores Shift. On other layouts a key can count as a different letter, and a case-sensitive keyword works only if it is all lower case.
 - **Linux needs `xdotool` and X11.** Without `xdotool`, nothing expands. Apps running natively on Wayland are not covered.
 - **Expansion is not instant.** There are fixed pauses around erasing and pasting, and a keyword typed right after an expansion can be missed.
-- **Only clipboard text is restored.** If you copied an image or a file, the Clipboard paste method loses it. <!-- verify:clipboard -->
 - **Mouse clicks do not clear the current word.** If a keyword does not expand after you click somewhere else, press space and type it again.
-- **Run one copy at a time.** Nothing stops a second copy from starting, and two copies both expand your keywords.
+
+Fixes for these are coming in the next release:
+
+- **Only clipboard text is restored.** If you copied an image or a file, the Clipboard paste method loses it. <!-- next-release -->
+- **On Linux, shortcuts count as typing.** Letters you press together with Ctrl, Alt or Super are added to the current word, so a strict keyword typed right after a shortcut may not expand. Press space first. <!-- next-release -->
+- **Run one copy at a time.** Nothing stops a second copy from starting, and two copies both expand your keywords. <!-- next-release -->
 
 ## Not yet available
 
@@ -287,21 +313,20 @@ This is a list of gaps, not a schedule:
 - System tray icon and running in the background
 - Combo picker window and global shortcuts
 - Keywords with punctuation, and keyboard layouts other than US QWERTY
-- Cursor, input, key, shortcut, delay and shell variables <!-- verify:variables-actions -->
-- Scheduled automatic backups <!-- verify:auto-backup -->
+- Variables for input, keys, shortcuts, delays and shell commands
 - Update checks at startup, and signed automatic updates
 - Excluded applications on macOS
 - Key capture in native Wayland apps
 - Intel Mac builds and Windows support
 
-Some controls in Preferences are saved but do nothing yet: the system tray, starting minimized, the picker and trigger shortcuts, automatic backups, automatic update checks and the expansion sound. <!-- verify:inert-settings -->
+Some controls in Preferences are saved but do nothing yet: the default matching mode and case sensitivity, the expansion sound, the system tray, starting minimized, the picker and trigger shortcuts, and automatic update checks.
 
 ## Troubleshooting
 
 <details>
 <summary><b>Nothing expands</b></summary>
 
-- **Everywhere:** check that MuttonText is open, that **Enable snippet expansion** is on in Preferences → Behavior, and that the keyword has only letters and digits.
+- **Everywhere:** check that MuttonText is open, that **Enable snippet expansion** is on in Preferences → Behavior, that the combo and its group are enabled, and that the keyword has only letters and digits.
 - **Linux:** run `echo $XDG_SESSION_TYPE`. If it prints `wayland`, log in to an X11 session if your desktop offers one. Then run `command -v xdotool`; if it prints nothing, install `xdotool`.
 - **macOS:** check that MuttonText is on under **both** Accessibility and Input Monitoring in System Settings → Privacy & Security, then quit and reopen the app.
 
@@ -310,7 +335,7 @@ Some controls in Preferences are saved but do nothing yet: the system tray, star
 <details>
 <summary><b>The keyword disappears, but the snippet is wrong or missing</b></summary>
 
-Change the [paste method](#paste-methods). In Linux terminals, choose the option that uses `xdotool type`.
+Change the [paste method](#paste-methods). In Linux terminals, choose **Simulate keystrokes**.
 
 </details>
 
@@ -360,15 +385,14 @@ npm run tauri dev      # run the app in development mode
 npm run tauri build    # build packages into src-tauri/target/release/bundle/
 ```
 
-CI runs the checks below. Run `npm run build` once before the Rust commands, because they expect a `dist` folder.
+Before you open a pull request, run the same checks as CI. The script needs bash; on Windows, run it from Git Bash.
 
-| Check                                      | Command                                                    | Run in       |
-| ------------------------------------------ | ---------------------------------------------------------- | ------------ |
-| Types, lint, formatting and frontend tests | `npm run test:all`                                         | project root |
-| Rust formatting                            | `cargo fmt --check`                                        | `src-tauri/` |
-| Rust lint                                  | `cargo clippy --all-targets -- -D warnings`                | `src-tauri/` |
-| Rust tests on Linux                        | `RUST_TEST_THREADS=1 xvfb-run -a cargo test --lib --tests` | `src-tauri/` |
-| Rust tests on macOS                        | `cargo test --lib`                                         | `src-tauri/` |
+```bash
+npm run ci:local                       # everything
+npm run ci:local -- --frontend-only    # or --rust-only
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) lists the single commands and explains how pull requests and releases work.
 
 The Rust code also compiles on Windows, for development and testing only. It captures no keys there.
 
@@ -387,9 +411,11 @@ MuttonText/
 │   ├── src/managers/        combos, matching, substitution, import, backups
 │   ├── src/models/          data types
 │   ├── src/platform/        keyboard hooks for Linux and macOS
+│   ├── src/startup.rs       loading and recovery of the data files
 │   └── tauri.conf.json      app and package settings
+├── docs/assets/             images for this README
 ├── integrations/            optional AutoKey scripts
-├── scripts/                 development and packaging scripts
+├── scripts/                 offline CI, development and packaging scripts
 ├── tests/                   package installation tests
 └── .github/workflows/       checks, CI and releases
 ```
@@ -398,11 +424,11 @@ MuttonText/
 
 ## Integrations
 
-**Claude with AutoKey (experimental, Linux only).** A separate set of [AutoKey](https://github.com/autokey/autokey) scripts, meant to rewrite selected text with Claude, for example turning notes into an email. It is not part of the MuttonText app, has not been confirmed to work with current AutoKey versions, and may need manual setup. It needs your own Anthropic API key and **sends the text you select to the Anthropic API**. See its [README](integrations/claude-autokey/README.md).
+**Claude with AutoKey (experimental, Linux only).** A separate set of [AutoKey](https://github.com/autokey/autokey) scripts, meant to rewrite selected text with Claude, for example turning notes into an email. It is not part of the MuttonText app, has not been tested with a current AutoKey version, and is not expected to work without manual changes. It needs your own Anthropic API key and **sends the text you select to the Anthropic API**. See its [README](integrations/claude-autokey/README.md).
 
 ## Contributing
 
-Bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and use the [issue tracker](https://github.com/Muminur/MuttonText/issues) for bugs and ideas. For a bug, include your system, session type (X11 or Wayland), MuttonText version and [log](#troubleshooting). Changes are listed in [CHANGELOG.md](CHANGELOG.md) and the [release notes](https://github.com/Muminur/MuttonText/releases).
+Bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and use the [issue tracker](https://github.com/Muminur/MuttonText/issues) for bugs and ideas. For a bug, include your system, session type (X11 or Wayland), MuttonText version and [log](#troubleshooting). Report security problems privately, as described in [SECURITY.md](SECURITY.md). Changes are listed in [CHANGELOG.md](CHANGELOG.md) and the [release notes](https://github.com/Muminur/MuttonText/releases).
 
 ## License
 

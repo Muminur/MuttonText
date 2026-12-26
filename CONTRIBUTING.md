@@ -1,172 +1,133 @@
 # Contributing to MuttonText
 
-Thank you for your interest in contributing to MuttonText! This document provides guidelines for contributing to the project.
+Thank you for helping. This page covers reporting bugs, suggesting features, setting up the project, testing, and getting a pull request merged.
 
-## How to Report Bugs
+## Report a bug
 
-Before submitting a bug report:
-1. Check the [existing issues](https://github.com/Muminur/MuttonText/issues) to avoid duplicates
-2. Verify the bug exists in the latest version
-3. Test with all combos and groups disabled to isolate the issue
+1. Check the [open issues](https://github.com/Muminur/MuttonText/issues) and the [known limitations](README.md#known-limitations).
+2. Check that the bug still exists in the [latest release](https://github.com/Muminur/MuttonText/releases/latest).
+3. Open a [bug report](https://github.com/Muminur/MuttonText/issues/new?template=bug_report.yml). The form asks for your system, session type (X11 or Wayland), version and steps.
 
-When submitting a bug report, include:
-- Operating system and version (Linux distro, macOS version)
-- Desktop environment (for Linux: X11/Wayland, GNOME/KDE/etc.)
-- MuttonText version
-- Steps to reproduce the issue
-- Expected vs. actual behavior
-- Relevant logs from `~/.config/muttontext/logs/` (Linux) or `~/Library/Application Support/muttontext/logs/` (macOS)
+MuttonText logs to the terminal and does not write log files. To get a log on Linux, quit the app, run `muttontext` in a terminal and repeat the problem. The log contains your keywords, so read it before you post it. Do not set `RUST_LOG=debug` on macOS: at that level the log contains every key you press.
 
-## How to Suggest Features
+Do not report security problems in a public issue. See [SECURITY.md](SECURITY.md).
 
-Feature requests are welcome! Please:
-1. Check [existing feature requests](https://github.com/Muminur/MuttonText/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement)
-2. Describe the problem you're trying to solve
-3. Explain your proposed solution
-4. Consider how it fits with the project's privacy-first, local-only philosophy
-5. Note if the feature exists in Beeftext (we aim for feature parity)
+## Suggest a feature
 
-## Development Setup
+Check the [existing requests](https://github.com/Muminur/MuttonText/issues?q=is%3Aissue+label%3Aenhancement) and the list of [features that are not yet available](README.md#not-yet-available). Then open a [feature request](https://github.com/Muminur/MuttonText/issues/new?template=feature_request.yml) and describe the problem you want to solve. MuttonText keeps all data on the user's computer, so features that need an account or a server are unlikely to be accepted.
 
-See [README.md](README.md#build-from-source) for detailed platform-specific setup instructions.
+## Set up the project
 
-Quick setup:
+| You need        | Version                                                                      |
+| --------------- | ---------------------------------------------------------------------------- |
+| Node.js         | 20.19 or later, or 22.12 or later. CI uses Node 20                           |
+| Rust            | 1.85 or later (`rust-version` in `src-tauri/Cargo.toml`). CI uses the latest |
+| bash            | For the scripts. On Windows, use Git Bash                                    |
+| System packages | On Linux, see [System packages](README.md#build-from-source) in the README   |
+
+On macOS, install the Xcode command line tools with `xcode-select --install`.
+
 ```bash
 git clone https://github.com/Muminur/MuttonText.git
 cd MuttonText
-npm install
-cargo check
+npm ci
 npm run tauri dev
 ```
 
-## Branch Naming Convention
+You can also build and test on Windows, but the app captures no keys there.
 
-Use descriptive branch names with task references:
-```
-feature/MT-XXX-description
-bugfix/MT-XXX-description
-hotfix/MT-XXX-description
-```
+## Run the checks
 
-Examples:
-- `feature/MT-101-combo-crud-operations`
-- `bugfix/MT-245-clipboard-race-condition`
-
-## Commit Message Format
-
-Follow the conventional commits format:
-```
-<type>(<scope>): <description>
-
-[optional body]
-```
-
-Types:
-- `feat` - New feature
-- `fix` - Bug fix
-- `refactor` - Code refactoring
-- `test` - Test additions or changes
-- `chore` - Maintenance tasks
-- `docs` - Documentation updates
-
-Examples:
-- `feat(combo-manager): implement CRUD operations for combos`
-- `fix(input-manager): resolve keyboard hook memory leak on Linux`
-- `refactor(variable-eval): simplify date formatting logic`
-
-## Pull Request Process
-
-1. Create a feature branch from `main`
-2. Make your changes following the code style guidelines
-3. Write or update tests to cover your changes
-4. Run the pre-push validation script: `./scripts/pre-push.sh`
-5. Commit with descriptive messages
-6. Push your branch and create a pull request
-7. Ensure all CI checks pass
-8. Wait for code review and address feedback
-
-Pull requests must:
-- Reference the related issue or task number
-- Include tests for new functionality
-- Pass all CI checks
-- Follow the project's code style
-- Not introduce new warnings or errors
-
-## Code Style
-
-### Rust
-```bash
-# Format code
-cargo fmt
-
-# Check formatting
-cargo fmt --check
-
-# Run linter
-cargo clippy -- -D warnings
-```
-
-Follow Rust conventions:
-- Use `snake_case` for functions and variables
-- Use `PascalCase` for types and structs
-- Document public APIs with doc comments
-- Handle errors explicitly (no `unwrap` in production code)
-
-### TypeScript/React
-```bash
-# Run linter
-npm run lint
-
-# Fix auto-fixable issues
-npm run lint:fix
-
-# Type check
-npm run typecheck
-```
-
-Follow TypeScript conventions:
-- Use `camelCase` for functions and variables
-- Use `PascalCase` for components and types
-- Use functional components with TypeScript interfaces for props
-- Prefer hooks over class components
-
-Code is formatted automatically with Prettier.
-
-## Testing Requirements
-
-We follow Test-Driven Development (TDD):
-1. Write failing test
-2. Implement minimum code to pass
-3. Refactor if needed
-
-### Running Tests
+Run the offline CI before you push. It runs the same lint, formatting, type and test steps as the `Checks` jobs on GitHub:
 
 ```bash
-# All tests
-npm run test:all
-
-# Rust tests
-cargo test --workspace
-
-# Frontend tests
-npm run test
-
-# E2E tests
-npm run test:e2e
+npm run ci:local
 ```
 
-### Coverage Requirements
-- Rust backend: 80% minimum
-- React frontend: 75% minimum
-- Critical user flows: 100%
+Pass options after `--`, for example `npm run ci:local -- --frontend-only`:
 
-All pull requests must include tests. Changes without tests will not be merged.
+| Option            | Effect                                         |
+| ----------------- | ---------------------------------------------- |
+| `--frontend-only` | Skip the Rust checks                           |
+| `--rust-only`     | Skip the frontend checks                       |
+| `--no-install`    | Skip `npm ci` and use the installed packages   |
+| `--offline`       | Use only cached packages, and skip `npm audit` |
 
-## Questions?
+It does not build packages and does not run the macOS checks. To run it on every `git push`, create an executable file `.git/hooks/pre-push`:
 
-If you have questions not covered here:
+```sh
+#!/bin/sh
+exec bash scripts/pre-push.sh
+```
 
-- Open a [GitHub Discussion](https://github.com/Muminur/muttontext/discussions)
-- Ask in pull request comments
+### Single commands
 
-Thank you for contributing to MuttonText!
+Run these in the project root:
+
+| Task                                       | Command                              |
+| ------------------------------------------ | ------------------------------------ |
+| Types, lint, formatting and frontend tests | `npm run test:all`                   |
+| Frontend tests only                        | `npm test`, or `npm run test:watch`  |
+| Frontend test coverage                     | `npm run test:coverage`              |
+| Fix lint and formatting                    | `npm run lint:fix`, `npm run format` |
+
+Run these in `src-tauri/`, which holds the only `Cargo.toml`:
+
+| Task           | Command                                                    |
+| -------------- | ---------------------------------------------------------- |
+| Formatting     | `cargo fmt`, or `cargo fmt --check`                        |
+| Lint           | `cargo clippy --all-targets -- -D warnings`                |
+| Tests on Linux | `RUST_TEST_THREADS=1 xvfb-run -a cargo test --lib --tests` |
+| Tests on macOS | `cargo test --lib`                                         |
+
+The Rust commands need a `dist` folder in the project root. Run `npm run build` once to create it; the offline CI does this for you.
+
+## Write tests first
+
+We work test-first: write a test that fails, make it pass with the smallest change, then clean up. A pull request that changes behaviour needs a test that fails without the change.
+
+- Frontend tests use Vitest and live in a `__tests__` folder next to the code.
+- Rust unit tests live in a `tests` module at the end of the file they test.
+- Rust tests that write files use a temporary folder (`tempfile`), never the real data folder.
+
+There is no end-to-end test suite yet, so `npm run test:e2e` does not work.
+
+## Code style
+
+Prettier, ESLint, `rustfmt` and Clippy decide the formatting, and warnings fail the build. Beyond that:
+
+- **Rust:** return errors instead of calling `unwrap` or `expect` outside tests, and document public items.
+- **TypeScript:** use function components, and call the backend through `src/lib/tauri.ts`.
+
+## Open a pull request
+
+1. Create a branch from `main`. Name it `feature/<topic>`, `fix/<topic>` or, for planned milestones, `milestone<N>/<task>`.
+2. Commit with a [conventional commit](https://www.conventionalcommits.org/) message, such as `fix: restore the clipboard after a failed paste`.
+3. Add a line under **Unreleased** in [CHANGELOG.md](CHANGELOG.md) if users will notice the change.
+4. Run `npm run ci:local`, push, and fill in the pull request template.
+
+These checks must pass, and your branch must be up to date with `main`, before a pull request can be merged:
+
+- `Checks / Frontend (lint, typecheck, test)`
+- `Checks / Rust (fmt, clippy, test)`
+- `Build .deb (ubuntu-22.04)` and `Build .deb (ubuntu-24.04)`, which also install the package
+
+`Rust check (macOS, advisory)` does not block a pull request, because macOS runners can take long to start. The same check does block a release, so look at its result if you change macOS code.
+
+## Releases
+
+Every merge to `main` starts a release. The workflow repeats all checks, including macOS, builds the packages, installs the `.deb` and `.rpm` as a test, and then publishes them on the [Releases page](https://github.com/Muminur/MuttonText/releases).
+
+The commit messages since the last release decide the version number:
+
+| Commit type                                                                      | Version change | Example       |
+| -------------------------------------------------------------------------------- | -------------- | ------------- |
+| Breaking change: a `BREAKING CHANGE:` footer                                     | Major          | 0.6.4 → 1.0.0 |
+| `feat:`                                                                          | Minor          | 0.6.4 → 0.7.0 |
+| `fix:`, `perf:`, and all others (`docs:`, `refactor:`, `test:`, `ci:`, `chore:`) | Patch          | 0.6.4 → 0.6.5 |
+
+Do not change version numbers by hand. The workflow writes the new version into the packages while it builds them.
+
+## Questions
+
+Open an [issue](https://github.com/Muminur/MuttonText/issues) or ask in your pull request.
