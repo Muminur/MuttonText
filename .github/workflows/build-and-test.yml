@@ -26,6 +26,52 @@ jobs:
     name: Rust check (macOS, advisory)
     uses: ./.github/workflows/macos-check.yml
 
+  # The frontend in a browser, with a fake backend. Apart from the other jobs, so that
+  # neither waits for the other. Offline: scripts/ci-local.sh --e2e.
+  e2e:
+    name: Playwright (end-to-end)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+          cache: npm
+
+      - run: npm ci
+
+      # Every version of Playwright needs its own version of the browser.
+      - name: Get the Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the browser
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+
+      # Downloads the browser unless it was cached; the system libraries never are.
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - run: npm run test:e2e
+
+      # A test that only passes at the second try leaves a trace, so upload it then too.
+      - name: Upload report and traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
   build-deb:
     name: Build .deb (${{ matrix.os }})
     needs: checks

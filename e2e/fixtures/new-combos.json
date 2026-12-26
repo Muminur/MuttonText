@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "groups": [
+    {
+      "id": "dddddddd-0000-4000-8000-000000000001",
+      "name": "Support",
+      "description": "Answers to customers",
+      "enabled": true,
+      "isDefault": false,
+      "createdAt": "2026-11-02T10:00:00Z",
+      "modifiedAt": "2026-11-02T10:00:00Z"
+    }
+  ],
+  "combos": [
+    {
+      "id": "dddddddd-0000-4000-8000-000000000002",
+      "name": "Imported signature",
+      "description": "",
+      "keyword": "mysig",
+      "snippet": "Kind regards,\nAlex",
+      "groupId": "dddddddd-0000-4000-8000-000000000001",
+      "matchingMode": "strict",
+      "caseSensitive": false,
+      "enabled": true,
+      "useCount": 0,
+      "lastUsed": null,
+      "createdAt": "2026-11-02T10:00:00Z",
+      "modifiedAt": "2026-11-02T10:00:00Z"
+    },
+    {
+      "id": "dddddddd-0000-4000-8000-000000000003",
+      "name": "Ticket received",
+      "description": "",
+      "keyword": "ticket",
+      "snippet": "Thank you, we have received your request and will answer within one working day.",
+      "groupId": "dddddddd-0000-4000-8000-000000000001",
+      "matchingMode": "strict",
+      "caseSensitive": false,
+      "enabled": true,
+      "useCount": 0,
+      "lastUsed": null,
+      "createdAt": "2026-11-02T10:00:00Z",
+      "modifiedAt": "2026-11-02T10:00:00Z"
+    }
+  ]
+}
