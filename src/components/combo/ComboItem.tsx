@@ -81,7 +81,10 @@ export function ComboItem({
   const rowId = `combo-row-${combo.id}`;
   const snippet = truncateSnippet(combo.snippet);
 
-  /** For a text whose end may be cut off. The tooltip of the row is not shown there. */
+  /**
+   * For a text whose end may be cut off. The tooltip of the row is not shown there.
+   * Such a text also needs `dir="auto"`, or Arabic and Hebrew would lose the beginning.
+   */
   const tooltip = (text: string) => (groupDisabled ? `${text}\n${INACTIVE}` : text);
 
   const handleToggleEnabled = () => startAction(toggleCombo(combo.id));
@@ -124,12 +127,13 @@ export function ComboItem({
             />
           </div>
           <div {...COLUMNS.name} role="gridcell" className="py-1">
-            <div className="truncate font-medium" title={tooltip(combo.name)}>
+            <div dir="auto" className="truncate text-left font-medium" title={tooltip(combo.name)}>
               {combo.name}
             </div>
             {combo.description && (
               <div
-                className="truncate text-sm text-gray-500 dark:text-gray-400"
+                dir="auto"
+                className="truncate text-left text-sm text-gray-500 dark:text-gray-400"
                 title={tooltip(combo.description)}
               >
                 {combo.description}
@@ -138,6 +142,7 @@ export function ComboItem({
           </div>
           <div {...COLUMNS.keyword} role="gridcell" className="flex">
             <code
+              dir="auto"
               className="truncate px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-sm font-mono"
               title={tooltip(combo.keyword)}
             >
@@ -146,14 +151,15 @@ export function ComboItem({
           </div>
           <div {...COLUMNS.snippet} role="gridcell">
             <div
-              className="truncate text-sm text-gray-600 dark:text-gray-400 font-mono"
+              dir="auto"
+              className="truncate text-left text-sm text-gray-600 dark:text-gray-400 font-mono"
               title={tooltip(snippet)}
             >
               {snippet}
             </div>
           </div>
           <div {...COLUMNS.group} role="gridcell">
-            <div className="truncate text-sm" title={tooltip(groupName)}>
+            <div dir="auto" className="truncate text-left text-sm" title={tooltip(groupName)}>
               {groupName}
             </div>
           </div>

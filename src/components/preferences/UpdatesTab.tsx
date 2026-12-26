@@ -97,7 +97,7 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
   const handleOpen = async (url: string) => {
     setError(null);
     try {
-      await api.openGitHubUrl(url);
+      await api.openReleaseUrl(url);
     } catch (error) {
       setError(`${url} could not be opened: ${getErrorMessage(error)}`);
     }

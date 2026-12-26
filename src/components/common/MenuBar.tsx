@@ -144,7 +144,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       >
         <div className="p-6 text-center text-sm">
           <p className="mb-3 text-gray-600 dark:text-gray-400">
-            A fast, cross-platform text expansion tool
+            Text expansion for Linux and macOS
           </p>
           <p className="text-gray-500 dark:text-gray-400">Version: {appVersion || "loading…"}</p>
         </div>

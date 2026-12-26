@@ -88,6 +88,13 @@ test.describe("the list of combos", () => {
     );
   const column = (page: Page, name: string) =>
     comboGrid(page).locator(`[role=gridcell][aria-colindex="${ALL.indexOf(name) + 1}"]`);
+  /** DejaVu Sans is the default on many Linux systems, and Verdana is nearly as wide. */
+  const useWideFont = (page: Page) =>
+    page.addStyleTag({
+      content: 'html { font-family: "DejaVu Sans", Verdana !important; letter-spacing: 0.02em }',
+    });
+  const setSidebarWidth = (page: Page, width: number) =>
+    page.addInitScript((w) => localStorage.setItem("muttontext-sidebar-width", w), String(width));
 
   for (const { size, columns } of [
     { size: SIZES.large, columns: ALL },
@@ -128,6 +135,92 @@ test.describe("the list of combos", () => {
     });
   }
 
+  for (const [name, size] of Object.entries(SIZES)) {
+    for (const sidebar of [250, 400]) {
+      test(`the headers have room at the ${name} size beside a sidebar of ${sidebar} px`, async ({
+        page,
+      }) => {
+        await setSidebarWidth(page, sidebar);
+        await page.setViewportSize(size);
+        await page.goto("/");
+        await useWideFont(page);
+        const headers = comboGrid(page).getByRole("columnheader");
+        // The arrow behind the name of the column needs some room, too.
+        for (const column of ["Name", "Keyword"]) {
+          await headers.getByRole("button", { name: column }).click();
+          await expect(headers.filter({ hasText: column })).toHaveAttribute("aria-sort", /./);
+          expect(await cutOff(headers)).toEqual([]);
+          const heights = await headers.evaluateAll((all) => all.map((h) => h.clientHeight));
+          expect(Math.max(...heights)).toBeLessThan(30); // one line
+        }
+      });
+    }
+  }
+
+  test("can be sorted by a column that there is no room for", async ({ page }) => {
+    const names = () =>
+      column(page, "Name").evaluateAll((cells) =>
+        cells.slice(0, 2).map((cell) => cell.firstElementChild?.textContent),
+      );
+    const sortBy = async (name: string) => {
+      await page.getByRole("button", { name: "Sort by" }).click();
+      await page.getByRole("menuitemradio", { name }).click();
+    };
+    for (const size of [SIZES.default, SIZES.smallest]) {
+      await page.setViewportSize(size);
+      await page.goto("/");
+      await sortBy("Last Used");
+      await expect.poll(names).toEqual(["Review approval", "Invoice reminder"]);
+      await sortBy("Last Used");
+      await expect.poll(names).toEqual(["Email signature", "Today's date"]);
+      await page.getByRole("button", { name: "Sort by" }).click();
+      const current = page.getByRole("menuitemradio", { name: "Last Used descending" });
+      await expect(current).toBeChecked();
+      await expect(page.getByRole("menu")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toBeHidden();
+      await sortBy("Keyword");
+      await expect.poll(names).toEqual(["Birthday wishes", "Invoice reminder"]);
+    }
+    // Otherwise, the header of the column does the same.
+    await page.setViewportSize(SIZES.large);
+    await expect(page.getByRole("button", { name: "Last Used" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sort by" })).toBeHidden();
+  });
+
+  test("the sidebar can be made wider without selecting text", async ({ page }) => {
+    await page.setViewportSize(SIZES.smallest);
+    await page.goto("/");
+    await expect(comboRow(page, "Birthday wishes")).toBeVisible();
+    const sidebar = page.getByTestId("sidebar-slot");
+    const handle = await boxOf(page.getByTestId("sidebar-resize-handle"));
+    await page.mouse.move(handle.x + 1, 200);
+    await page.mouse.down();
+    await page.mouse.move(600, 210, { steps: 5 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => String(getSelection()))).toBe("");
+    // As wide as it may be, but not at the expense of the list
+    expect((await boxOf(sidebar)).width).toBe(256);
+    await page.setViewportSize(SIZES.large);
+    expect((await boxOf(sidebar)).width).toBe(400);
+  });
+
+  test("a long text in Arabic loses its end and not its beginning", async ({ page, backend }) => {
+    backend.combos[0].name = "توقيع البريد الإلكتروني الرسمي للشركة مع كل التفاصيل";
+    await page.setViewportSize(SIZES.default);
+    await page.goto("/");
+    const name = page.getByTitle(backend.combos[0].name);
+    await expect(name).toHaveCSS("direction", "rtl");
+    // The first letter can be seen.
+    const start = await name.evaluate((element) => {
+      const range = document.createRange();
+      range.setStart(element.firstChild!, 0);
+      range.setEnd(element.firstChild!, 1);
+      return range.getBoundingClientRect().right - element.getBoundingClientRect().right;
+    });
+    expect(start).toBeLessThanOrEqual(1);
+  });
+
   test("the names of the combos can be read at the default size", async ({ page }) => {
     await page.setViewportSize(SIZES.default);
     await page.goto("/");
@@ -139,7 +232,7 @@ test.describe("the list of combos", () => {
   });
 
   test("a combo can be switched off at the smallest size", async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem("muttontext-sidebar-width", "400"));
+    await setSidebarWidth(page, 400);
     await page.setViewportSize(SIZES.smallest);
     await page.goto("/");
     const box = enabledBox(comboRow(page, "Birthday wishes"));

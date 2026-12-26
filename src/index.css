@@ -33,7 +33,9 @@
 /*
  * The columns of the combo list, the same ones for the header and the rows. How many are
  * shown depends on the width of the list and not of the window, because the sidebar can
- * be resized. The checkboxes, the name and the keyword are always there.
+ * be resized. The checkboxes, the name and the keyword are always there, and a menu for
+ * sorting as long as the header of "Last Used" is not. The widths leave enough room for
+ * the headers in a wide font, such as the default one of many Linux systems.
  */
 @layer components {
   .combo-list {
@@ -44,7 +46,7 @@
     display: grid;
     align-items: center;
     column-gap: 0.75rem;
-    grid-template-columns: 1.25rem minmax(0, 3fr) minmax(0, 2fr) 4rem;
+    grid-template-columns: 1.25rem minmax(0, 3fr) minmax(5.25rem, 2fr) 4rem;
   }
 
   .combo-column-snippet,
@@ -55,7 +57,7 @@
 
   @container combo-list (min-width: 32rem) {
     .combo-columns {
-      grid-template-columns: 1.25rem minmax(0, 4fr) minmax(0, 3fr) minmax(0, 5fr) 4rem;
+      grid-template-columns: 1.25rem minmax(0, 4fr) minmax(5.25rem, 3fr) minmax(0, 5fr) 4rem;
     }
     .combo-column-snippet {
       display: block;
@@ -77,6 +79,9 @@
     }
     .combo-column-last-used {
       display: block;
+    }
+    .combo-sort-menu {
+      display: none;
     }
   }
 }

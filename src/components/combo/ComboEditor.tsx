@@ -144,11 +144,13 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
   const insertVariable = (variable: string) => {
     const textarea = snippetRef.current;
     if (!textarea) return;
+    textarea.focus();
+    // This is deprecated, but nothing else can be undone like typing.
+    if (document.execCommand?.("insertText", false, variable)) return;
     const { value, selectionStart, selectionEnd } = textarea;
     const newValue = value.slice(0, selectionStart) + variable + value.slice(selectionEnd);
     // The new text has to be in the field before the cursor can be put behind the variable.
     flushSync(() => change("snippet", newValue));
-    textarea.focus();
     const cursor = selectionStart + variable.length;
     textarea.setSelectionRange(cursor, cursor);
   };

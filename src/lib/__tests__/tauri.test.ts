@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import * as api from "../tauri";
 import type { CreateComboInput, Preferences, VersionInfo } from "../types";
 
@@ -119,8 +120,8 @@ describe("the IPC wrappers", () => {
   });
 
   it("are all listed above", () => {
-    // openGitHubUrl uses a plugin and not a command of the app.
-    expect([...Object.keys(wrappers), "openGitHubUrl"].sort()).toEqual(Object.keys(api).sort());
+    // openReleaseUrl uses a plugin and not a command of the app.
+    expect([...Object.keys(wrappers), "openReleaseUrl"].sort()).toEqual(Object.keys(api).sort());
   });
 
   it("are the only place that sends commands", () => {
@@ -133,5 +134,61 @@ describe("the IPC wrappers", () => {
       .filter(([path, source]) => !path.includes("__tests__") && /\binvoke\b/.test(source))
       .map(([path]) => path);
     expect(senders.sort()).toEqual(["/src/lib/tauri.ts", "/src/test-setup.ts"]);
+  });
+});
+
+describe("openReleaseUrl", () => {
+  const folder = "https://github.com/Muminur/MuttonText/releases/";
+
+  beforeEach(() => {
+    vi.mocked(openUrl).mockReset();
+  });
+
+  // Tauri compares the address with the capability as it is written, so it has to be
+  // passed on in the form in which the browser reads it.
+  it.each([
+    [`${folder}tag/v0.7.1`, "tag/v0.7.1"],
+    [
+      `${folder}download/v0.7.1/MuttonText_0.7.1_amd64.AppImage`,
+      "download/v0.7.1/MuttonText_0.7.1_amd64.AppImage",
+    ],
+    ["https://GitHub.com:443/Muminur/MuttonText/releases/tag/v1", "tag/v1"],
+    [`${folder}tag/../tag/%2e/v1`, "tag/v1"],
+    // This is still GitHub: the host ends at the first slash.
+    [`${folder}@evil.com`, "@evil.com"],
+  ])("opens %s", async (url, opened) => {
+    await api.openReleaseUrl(url);
+    expect(vi.mocked(openUrl).mock.calls).toEqual([[folder + opened]]);
+  });
+
+  it.each([
+    "https://github.com/",
+    "https://github.com/Muminur/MuttonText/releases",
+    "https://github.com/Muminur/MuttonText/releases-of-somebody-else/x",
+    "https://github.com/evil/repo/releases/tag/v1",
+    "https://github.com/evil/Muminur/MuttonText/releases/tag/v1",
+    // The path leads out of the folder.
+    `${folder}../../../evil/repo`,
+    `${folder}tag/v1/../../../../../evil/repo`,
+    `${folder}%2e%2e/%2E%2E/.%2e/evil/repo`,
+    `${folder}..\\..\\..\\evil\\repo`,
+    `${folder}.\t./.\n./../evil/repo`,
+    // Another host, or a name and a password for GitHub
+    "https://github.com@evil.com/Muminur/MuttonText/releases/x",
+    "https://github.com%2f@evil.com/Muminur/MuttonText/releases/x",
+    "https://user:password@github.com/Muminur/MuttonText/releases/x",
+    "https://github.com.evil.com/Muminur/MuttonText/releases/x",
+    "https://evil.com/https://github.com/Muminur/MuttonText/releases/x",
+    "https://github.com./Muminur/MuttonText/releases/x",
+    "https://github.com:8443/Muminur/MuttonText/releases/x",
+    // Another kind of address
+    "http://github.com/Muminur/MuttonText/releases/x",
+    "file:///C:/Windows/System32/calc.exe",
+    "javascript:alert(1)//https://github.com/Muminur/MuttonText/releases/",
+    "//github.com/Muminur/MuttonText/releases/x",
+    "",
+  ])("does not open %j", async (url) => {
+    await expect(api.openReleaseUrl(url)).rejects.toThrow("not a release of MuttonText");
+    expect(openUrl).not.toHaveBeenCalled();
   });
 });

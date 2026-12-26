@@ -1,22 +1,27 @@
 // ComboList - Displays combos in a virtualized grid view with sorting and filtering
 import { useState, useMemo, useCallback, useRef } from "react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { Range } from "@tanstack/react-virtual";
-import { ChevronUp, ChevronDown } from "lucide-react";
+import { ArrowUpDown, ChevronUp, ChevronDown } from "lucide-react";
 import { useComboStore } from "../../stores/comboStore";
 import { useGroupStore } from "../../stores/groupStore";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { useRowFocus } from "../../hooks/useRowFocus";
 import { startAction } from "../../lib/errors";
 import { ConfirmDialog } from "../common/ConfirmDialog";
+import { MENU_CONTENT, MENU_ITEM } from "../common/menuStyles";
 import { COLUMNS, ComboItem } from "./ComboItem";
 import { ComboEditor } from "./ComboEditor";
 import type { Combo, CreateComboInput, UpdateComboInput } from "../../lib/types";
 
-type SortField = "name" | "keyword" | "lastUsed" | "useCount";
+type SortField = keyof typeof SORTABLE;
 type SortDirection = "asc" | "desc";
 
 const SEARCH_DELAY_MS = 300;
+
+/** The columns that the list can be sorted by */
+const SORTABLE = { name: "Name", keyword: "Keyword", lastUsed: "Last Used" };
 
 interface SortableHeaderProps {
   column: (typeof COLUMNS)[keyof typeof COLUMNS];
@@ -24,9 +29,10 @@ interface SortableHeaderProps {
   /** Undefined unless the list is sorted by this column */
   direction?: SortDirection;
   onSort: () => void;
+  children?: React.ReactNode;
 }
 
-function SortableHeader({ column, label, direction, onSort }: SortableHeaderProps) {
+function SortableHeader({ column, label, direction, onSort, children }: SortableHeaderProps) {
   const Indicator = direction === "asc" ? ChevronUp : ChevronDown;
   return (
     <div
@@ -34,11 +40,61 @@ function SortableHeader({ column, label, direction, onSort }: SortableHeaderProp
       role="columnheader"
       aria-sort={direction && (direction === "asc" ? "ascending" : "descending")}
     >
-      <button onClick={onSort} className="text-left font-medium hover:text-blue-600">
+      <button
+        onClick={onSort}
+        className="text-left font-medium hover:text-blue-600 dark:hover:text-blue-400"
+      >
         {label}
         {direction && <Indicator className="inline w-4 h-4 ml-1" aria-hidden="true" />}
       </button>
+      {children}
     </div>
+  );
+}
+
+interface SortMenuProps {
+  field: SortField;
+  direction: SortDirection;
+  onSort: (field: SortField) => void;
+}
+
+/** Does the same as the headers. Only shown if one of them is hidden, see `index.css`. */
+function SortMenu({ field, direction, onSort }: SortMenuProps) {
+  const Indicator = direction === "asc" ? ChevronUp : ChevronDown;
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger
+        className="combo-sort-menu ml-1 align-middle text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400"
+        aria-label="Sort by"
+        title="Sort by"
+      >
+        <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content className={MENU_CONTENT} align="start" sideOffset={5}>
+          <DropdownMenu.RadioGroup value={field}>
+            {Object.entries(SORTABLE).map(([value, label]) => (
+              <DropdownMenu.RadioItem
+                key={value}
+                value={value}
+                className={MENU_ITEM}
+                onSelect={() => onSort(value as SortField)}
+              >
+                {label}
+                {value === field && (
+                  <>
+                    <span className="sr-only">
+                      {direction === "asc" ? "ascending" : "descending"}
+                    </span>
+                    <Indicator className="ml-auto w-4 h-4" aria-hidden="true" />
+                  </>
+                )}
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }
 
@@ -106,10 +162,6 @@ export function ComboList() {
           aValue = a.lastUsed ? new Date(a.lastUsed).getTime() : 0;
           bValue = b.lastUsed ? new Date(b.lastUsed).getTime() : 0;
           break;
-        case "useCount":
-          aValue = a.useCount;
-          bValue = b.useCount;
-          break;
       }
 
       if (aValue < bValue) return sortDirection === "asc" ? -1 : 1;
@@ -159,13 +211,15 @@ export function ComboList() {
     }
   };
 
-  const sortableHeader = (label: string, field: Exclude<SortField, "useCount">) => (
+  const sortableHeader = (field: SortField, menu?: React.ReactNode) => (
     <SortableHeader
       column={COLUMNS[field]}
-      label={label}
+      label={SORTABLE[field]}
       direction={sortField === field ? sortDirection : undefined}
       onSort={() => handleSort(field)}
-    />
+    >
+      {menu}
+    </SortableHeader>
   );
 
   // Check if all visible combos are selected
@@ -259,7 +313,7 @@ export function ComboList() {
             <div
               role="row"
               aria-rowindex={1}
-              className="combo-columns overflow-hidden [scrollbar-gutter:stable] bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3"
+              className="combo-columns overflow-hidden [scrollbar-gutter:stable] text-sm bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3"
             >
               <div
                 {...COLUMNS.select}
@@ -280,15 +334,18 @@ export function ComboList() {
                   title={allSelected ? "Deselect all" : "Select all"}
                 />
               </div>
-              {sortableHeader("Name", "name")}
-              {sortableHeader("Keyword", "keyword")}
+              {sortableHeader(
+                "name",
+                <SortMenu field={sortField} direction={sortDirection} onSort={handleSort} />,
+              )}
+              {sortableHeader("keyword")}
               <div {...COLUMNS.snippet} role="columnheader">
                 <span className="font-medium">Snippet</span>
               </div>
               <div {...COLUMNS.group} role="columnheader">
                 <span className="font-medium">Group</span>
               </div>
-              {sortableHeader("Last Used", "lastUsed")}
+              {sortableHeader("lastUsed")}
               <div {...COLUMNS.enabled} role="columnheader" className="text-center font-medium">
                 Enabled
               </div>

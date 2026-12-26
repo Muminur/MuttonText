@@ -83,15 +83,14 @@ describe("UpdatesTab", () => {
     expect(screen.getByText("Version 9.9.9 is available")).toBeInTheDocument();
   });
 
+  // More of them are in tauri.test.ts.
   it.each([
     "http://github.com/Muminur/MuttonText",
-    "https://example.org/github.com",
-    "https://github.com.example.org/",
     "https://github.com@example.org/",
-    "https://github.com:8443/",
+    `${page}/../../../../other/repository`,
     "file:///C:/Windows/System32/calc.exe",
     "calc.exe",
-  ])("does not open %s, which is not on GitHub", async (url) => {
+  ])("does not open %s, which is not a release", async (url) => {
     const asset = (name: string) => ({ name, browser_download_url: url });
     const assets = [".exe", ".dmg", ".AppImage"].map(asset);
     answer = { ...release, html_url: url, assets };
@@ -120,15 +119,6 @@ describe("UpdatesTab", () => {
     const opened = vi.mocked(openUrl).mock.calls.map(([url]) => String(url));
     expect(opened).toEqual([expect.stringContaining(file), page]);
     expect(opened.every((url) => url.startsWith(folder))).toBe(true);
-  });
-
-  it("opens an address in the way in which the browser reads it", async () => {
-    // Tauri would compare it with the capability as it is written here.
-    answer = { ...release, html_url: `${page}/../../../../other/repository` };
-    await check();
-    await screen.findByText("Version 9.9.9 is available");
-    await click("View Release Notes");
-    expect(openUrl).toHaveBeenCalledWith("https://github.com/Muminur/other/repository");
   });
 
   it("shortens long release notes and shows them as text", async () => {

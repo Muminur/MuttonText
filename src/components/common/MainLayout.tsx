@@ -50,7 +50,8 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
   const [isResizing, setIsResizing] = React.useState(false);
 
-  const handleMouseDown = () => {
+  const handleMouseDown = (event: React.MouseEvent) => {
+    event.preventDefault(); // Otherwise, moving the mouse selects text.
     setIsResizing(true);
   };
 
@@ -95,10 +96,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
       {/* Main content area with resizable sidebar */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Sidebar with fixed width */}
+        {/* Sidebar with the chosen width, unless this leaves too little for the list */}
         <div
           style={{ width: `${sidebarWidth}px` }}
-          className="relative border-r border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800"
+          className="relative max-w-[40%] border-r border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800"
           data-testid="sidebar-slot"
         >
           <Sidebar />

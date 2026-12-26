@@ -185,7 +185,9 @@ for (const device of ["keyboard", "mouse"]) {
     const button = editor.getByRole("button", { name: "Insert Variable" });
     if (device === "keyboard") {
       await button.press("Enter");
+      await expect(page.getByRole("menuitem", { name: "#{date} " })).toBeFocused();
       await page.keyboard.press("End");
+      await expect(page.getByRole("menuitem", { name: "#{envVar:USER} " })).toBeFocused();
       await page.keyboard.press("Enter");
     } else {
       await button.click();
@@ -198,18 +200,44 @@ for (const device of ["keyboard", "mouse"]) {
   });
 }
 
+test("a variable that replaced some text can be undone", async ({ page, backend }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "New Combo" }).click();
+  const editor = page.getByRole("dialog", { name: "Create Combo" });
+  const snippet = editor.getByRole("textbox", { name: "Snippet" });
+  await snippet.pressSequentially("Dear NAME,");
+  await snippet.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(5, 9));
+  await editor.getByRole("button", { name: "Insert Variable" }).click();
+  await page.getByRole("menuitem", { name: "#{clipboard} " }).click();
+  await expect(snippet).toHaveValue("Dear #{clipboard},");
+  await expect(snippet).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(snippet).toHaveValue("Dear NAME,");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(snippet).toHaveValue("Dear #{clipboard},");
+
+  // The form knows about it, too.
+  await editor.getByRole("textbox", { name: "Keyword" }).fill("dear");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await expect(editor).toBeHidden();
+  expect(backend.callsOf("create_combo")).toMatchObject([{ snippet: "Dear #{clipboard}," }]);
+});
+
 test("the menu for variables gives the focus back if nothing is chosen", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "New Combo" }).click();
   const button = page.getByRole("button", { name: "Insert Variable" });
   await button.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "#{date} " })).toBeFocused();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
   await expect(button).toBeFocused();
   await expect(page.getByRole("textbox", { name: "Snippet" })).toHaveValue("");
 });
 
 test("the tabs of the preferences are switched with the arrow keys", async ({ page }) => {
   await page.goto("/");
+  await expect(comboRow(page, "Email signature")).toBeVisible(); // now it listens to the keys
   await page.keyboard.press("Control+,");
   const dialog = page.getByRole("dialog", { name: "Preferences" });
   await dialog.getByRole("tab", { name: "Behavior" }).focus();
@@ -288,6 +316,7 @@ test.describe("every dialog has a name, keeps the focus inside and gives it back
     test(name, async ({ page, backend }) => {
       prepare?.(backend);
       await page.goto("/");
+      await expect(comboRow(page, "Email signature")).toBeVisible(); // now it listens to the keys
       await open(page);
       const dialog = page.getByRole(role, { name, exact: true });
       await expect(dialog).toBeVisible();

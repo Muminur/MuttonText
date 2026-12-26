@@ -10,7 +10,8 @@ The window works at every size, down to the smallest one, and in both themes.
 
 ### Changed
 
-- The list of combos hides columns when there is not enough room: first **Last Used**, then **Group**, then **Snippet**. Texts that are cut off are shown in full when you point at them.
+- The list of combos hides columns when there is not enough room: first **Last Used**, then **Group**, then **Snippet**. Texts that are cut off are shown in full when you point at them. While **Last Used** is hidden, a button next to **Name** opens a menu to sort by it.
+- The sidebar takes at most 40 % of the window.
 - In the combo editor, only the fields scroll. The title and the **Save** button always stay in view.
 
 ### Added
@@ -22,9 +23,11 @@ The window works at every size, down to the smallest one, and in both themes.
 
 - The list of combos could not be read in the default window size, and could not be used in the smallest one.
 - The top of the **Insert Variable** menu was cut off, and the menu was white in the dark theme.
-- After you insert a variable, you can type on: the cursor is right behind it in the snippet.
+- After you insert a variable, you can type on: the cursor is right behind it in the snippet. <kbd>Ctrl</kbd>+<kbd>Z</kbd> or <kbd>Cmd</kbd>+<kbd>Z</kbd> takes the variable out again.
 - Export, Import, Preferences, Backups and the group editor fit into the smallest window, even with long file names, error messages or release notes. Before, some buttons were out of reach.
 - A long message at the top of the window pushed the list out of view.
+- Changing the width of the sidebar selected text in the window.
+- Arabic, Hebrew and other texts from right to left lost their beginning in the list instead of their end.
 - Dark theme: names of excluded applications and the close button of the combo editor were black, and drop-down lists, checkboxes and scrollbars were light.
 
 ### Security
