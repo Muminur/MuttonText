@@ -90,6 +90,25 @@ describe("BackupManager", () => {
     expect(onRestored).not.toHaveBeenCalled();
   });
 
+  it("asks before it restores, and names the backup for a screen reader", async () => {
+    mockBackend({ list_backups: () => [backup] });
+    const onClose = vi.fn();
+    render(<BackupManager isOpen onClose={onClose} onRestored={vi.fn()} />);
+    const restore = await screen.findByRole("button", { name: /^Restore the backup of .*2026/ });
+    expect(screen.getByRole("button", { name: /^Delete the backup of .*2026/ })).toBeVisible();
+
+    await userEvent.click(restore);
+    const question = await screen.findByRole("alertdialog", { name: "Restore Backup" });
+    expect(question).toHaveAccessibleDescription(/Current data will be replaced/);
+    await userEvent.keyboard("{Escape}");
+    // Only the question is closed, and the focus is back where it was.
+    expect(onClose).not.toHaveBeenCalled();
+    await waitFor(() => expect(restore).toHaveFocus());
+    expect(invoke).not.toHaveBeenCalledWith("restore_backup", expect.anything());
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("lists an unreadable backup so that it can be deleted but not restored", async () => {
     mockBackend({ list_backups: () => [backup, unreadable], delete_backup: () => null });
     render(<BackupManager isOpen onClose={vi.fn()} onRestored={vi.fn()} />);

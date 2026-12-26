@@ -5,15 +5,30 @@ import { GroupEditor } from "./GroupEditor";
 import { Group, CreateGroupInput } from "@/lib/types";
 import { useGroupStore } from "@/stores/groupStore";
 import { useComboStore } from "@/stores/comboStore";
+import { startAction } from "@/lib/errors";
 import { EVENTS } from "@/lib/events";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+
+function describeDeletion(group: Group, comboCount: number, defaultName: string): string {
+  const question = `Delete the group “${group.name}”?`;
+  if (comboCount === 0) return `${question} It has no combos.`;
+  const [combos, move, are] =
+    comboCount === 1 ? ["combo", "moves", "is"] : [`${comboCount} combos`, "move", "are"];
+  const switchedOff = group.enabled
+    ? ""
+    : ` and ${are} switched off, because this group is disabled`;
+  return `${question} Its ${combos} ${move} to the group “${defaultName}”${switchedOff}.`;
+}
 
 /**
  * Sidebar component containing the group list and "Add Group" button.
- * Fixed width, scrollable if content overflows.
+ * Fixed width, scrollable if content overflows. It has no props, so that resizing
+ * it does not render the list again for every movement of the mouse.
  */
-export const Sidebar: React.FC = () => {
+export const Sidebar: React.FC = React.memo(function Sidebar() {
   const {
     groups,
+    error,
     selectedGroupId,
     selectGroup,
     createGroup,
@@ -23,7 +38,15 @@ export const Sidebar: React.FC = () => {
     reorderGroups,
     loadGroups,
   } = useGroupStore();
-  const { combos, loadCombos } = useComboStore();
+  // Not the whole store: selecting a combo has nothing to do with the groups.
+  const combos = useComboStore((state) => state.combos);
+  const loadCombos = useComboStore((state) => state.loadCombos);
+  const comboCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { groupId } of combos) counts.set(groupId, (counts.get(groupId) ?? 0) + 1);
+    return counts;
+  }, [combos]);
+  const [deletingGroup, setDeletingGroup] = React.useState<Group | undefined>(undefined);
   const [editorOpen, setEditorOpen] = React.useState(false);
   const [editingGroup, setEditingGroup] = React.useState<Group | undefined>(undefined);
 
@@ -43,33 +66,9 @@ export const Sidebar: React.FC = () => {
     return () => window.removeEventListener(EVENTS.NEW_GROUP, handler);
   }, []);
 
-  const handleSelectGroup = (groupId: string | null) => {
-    selectGroup(groupId);
-  };
-
   const handleEditGroup = (group: Group) => {
     setEditingGroup(group);
     setEditorOpen(true);
-  };
-
-  const handleDeleteGroup = async (groupId: string) => {
-    try {
-      await deleteGroup(groupId);
-    } catch (error) {
-      console.error("Failed to delete group:", error);
-    }
-  };
-
-  const handleToggleGroup = async (groupId: string) => {
-    try {
-      await toggleGroup(groupId);
-    } catch (error) {
-      console.error("Failed to toggle group:", error);
-    }
-  };
-
-  const handleReorderGroups = (reorderedGroups: Group[]) => {
-    reorderGroups(reorderedGroups);
   };
 
   // The editor closes itself, or shows the error if this fails
@@ -86,11 +85,7 @@ export const Sidebar: React.FC = () => {
     setEditorOpen(true);
   };
 
-  const getGroupComboCount = (groupId: string) => {
-    return combos.filter((combo) => combo.groupId === groupId).length;
-  };
-
-  const totalComboCount = combos.length;
+  const defaultName = groups.find((group) => group.isDefault)?.name ?? "Default";
 
   return (
     <>
@@ -101,16 +96,27 @@ export const Sidebar: React.FC = () => {
       >
         {/* Group list area */}
         <div className="flex-1 overflow-auto p-2" data-testid="group-list-area">
+          {error && (
+            <div role="alert" className="mb-2 space-y-2 break-words p-2 text-sm text-red-500">
+              <p>The groups could not be loaded: {error}</p>
+              <button
+                onClick={loadGroups}
+                className="rounded border border-gray-300 px-3 py-1 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+              >
+                Try again
+              </button>
+            </div>
+          )}
           <GroupList
             groups={groups}
             selectedGroupId={selectedGroupId}
-            onSelectGroup={handleSelectGroup}
+            onSelectGroup={selectGroup}
             onEditGroup={handleEditGroup}
-            onDeleteGroup={handleDeleteGroup}
-            onToggleGroup={handleToggleGroup}
-            onReorderGroups={handleReorderGroups}
-            totalComboCount={totalComboCount}
-            getGroupComboCount={getGroupComboCount}
+            onDeleteGroup={setDeletingGroup}
+            onToggleGroup={(groupId) => startAction(toggleGroup(groupId))}
+            onReorderGroups={(reordered) => startAction(reorderGroups(reordered))}
+            totalComboCount={combos.length}
+            comboCounts={comboCounts}
           />
         </div>
 
@@ -137,6 +143,19 @@ export const Sidebar: React.FC = () => {
         onSave={handleSaveGroup}
         group={editingGroup}
       />
+
+      <ConfirmDialog
+        open={deletingGroup !== undefined}
+        title="Delete Group"
+        description={
+          deletingGroup
+            ? describeDeletion(deletingGroup, comboCounts.get(deletingGroup.id) ?? 0, defaultName)
+            : ""
+        }
+        confirmLabel="Delete"
+        onConfirm={() => deletingGroup && startAction(deleteGroup(deletingGroup.id))}
+        onClose={() => setDeletingGroup(undefined)}
+      />
     </>
   );
-};
+});

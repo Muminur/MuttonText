@@ -1,6 +1,11 @@
 // Shared utility functions
 import type { Combo, Group, Preferences, MatchingMode, PasteMethod, Theme } from "./types";
 
+/** Whether the app runs on macOS, where some keys and tools are different. */
+export function isMacOS(): boolean {
+  return navigator.userAgent.toLowerCase().includes("mac");
+}
+
 /**
  * Type guard to check if an object is a valid Combo
  * @param obj - Object to check
@@ -71,6 +76,7 @@ export function createDefaultPreferences(): Preferences {
     maxBackups: 10,
     autoCheckUpdates: true,
     excludedApps: [],
+    skippedUpdateVersion: null,
   };
 }
 

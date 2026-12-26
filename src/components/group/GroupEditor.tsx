@@ -2,6 +2,7 @@ import React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { getErrorMessage } from "@/lib/errors";
+import { useReturnFocus } from "@/hooks/useReturnFocus";
 import { Group, CreateGroupInput } from "@/lib/types";
 
 interface GroupEditorProps {
@@ -20,6 +21,8 @@ export const GroupEditor: React.FC<GroupEditorProps> = ({ open, onClose, onSave,
   const [name, setName] = React.useState(group?.name || "");
   const [description, setDescription] = React.useState(group?.description || "");
   const [errors, setErrors] = React.useState<{ name?: string }>({});
+  const [saving, setSaving] = React.useState(false);
+  const returnFocus = useReturnFocus(open);
 
   React.useEffect(() => {
     if (group) {
@@ -45,6 +48,7 @@ export const GroupEditor: React.FC<GroupEditorProps> = ({ open, onClose, onSave,
     }
 
     setErrors({});
+    setSaving(true);
     try {
       await onSave({
         name: name.trim(),
@@ -54,10 +58,14 @@ export const GroupEditor: React.FC<GroupEditorProps> = ({ open, onClose, onSave,
       onClose();
     } catch (error) {
       setErrors({ name: getErrorMessage(error) });
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleCancel = () => {
+    // The end of saving would close whatever editor has been opened in the meantime.
+    if (saving) return;
     setErrors({});
     onClose();
   };
@@ -65,9 +73,10 @@ export const GroupEditor: React.FC<GroupEditorProps> = ({ open, onClose, onSave,
   return (
     <Dialog.Root open={open} onOpenChange={(open) => !open && handleCancel()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/50" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg bg-white dark:bg-gray-800 p-6 shadow-lg"
+          onCloseAutoFocus={returnFocus}
+          className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg bg-white dark:bg-gray-800 p-6 shadow-lg"
           data-testid="group-editor-dialog"
         >
           <div className="mb-4 flex items-center justify-between">
@@ -108,8 +117,14 @@ export const GroupEditor: React.FC<GroupEditorProps> = ({ open, onClose, onSave,
                 }`}
                 placeholder="Enter group name"
                 data-testid="group-name-input"
+                aria-invalid={errors.name !== undefined}
+                aria-describedby={errors.name && "group-name-error"}
               />
-              {errors.name && <p className="mt-1 text-xs text-red-500">{errors.name}</p>}
+              {errors.name && (
+                <p id="group-name-error" role="alert" className="mt-1 text-xs text-red-500">
+                  {errors.name}
+                </p>
+              )}
             </div>
 
             {/* Description field */}
@@ -136,17 +151,19 @@ export const GroupEditor: React.FC<GroupEditorProps> = ({ open, onClose, onSave,
           <div className="mt-6 flex justify-end gap-2">
             <button
               onClick={handleCancel}
-              className="rounded border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+              disabled={saving}
+              className="rounded border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50"
               data-testid="group-cancel-button"
             >
               Cancel
             </button>
             <button
               onClick={handleSave}
-              className="rounded bg-blue-500 px-4 py-2 text-sm text-white hover:bg-blue-600"
+              disabled={saving}
+              className="rounded bg-blue-500 px-4 py-2 text-sm text-white hover:bg-blue-600 disabled:opacity-50"
               data-testid="group-save-button"
             >
-              Save
+              {saving ? "Saving..." : "Save"}
             </button>
           </div>
         </Dialog.Content>

@@ -1,5 +1,5 @@
 import React from "react";
-import { SearchIcon, PlusIcon, GridIcon, ListIcon } from "lucide-react";
+import { SearchIcon, PlusIcon } from "lucide-react";
 import { ComboEditor } from "../combo/ComboEditor";
 import { useComboStore } from "@/stores/comboStore";
 import type { CreateComboInput } from "@/lib/types";
@@ -11,12 +11,13 @@ interface ContentAreaProps {
 
 /**
  * Main content area that displays combo list and toolbar.
- * Contains search input, new combo button, and view toggle.
+ * Contains the search input for the list and the new combo button.
  */
 export const ContentArea: React.FC<ContentAreaProps> = ({ children }) => {
-  const [viewMode, setViewMode] = React.useState<"list" | "grid">("list");
   const [comboEditorOpen, setComboEditorOpen] = React.useState(false);
-  const { createCombo } = useComboStore();
+  const createCombo = useComboStore((state) => state.createCombo);
+  const searchQuery = useComboStore((state) => state.searchQuery);
+  const setSearchQuery = useComboStore((state) => state.setSearchQuery);
 
   React.useEffect(() => {
     const handler = () => setComboEditorOpen(true);
@@ -45,8 +46,11 @@ export const ContentArea: React.FC<ContentAreaProps> = ({ children }) => {
             className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-400"
           />
           <input
-            type="text"
+            type="search"
+            aria-label="Search combos"
             placeholder="Search combos..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 py-1 pl-8 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
             data-testid="search-input"
           />
@@ -61,26 +65,6 @@ export const ContentArea: React.FC<ContentAreaProps> = ({ children }) => {
           <PlusIcon size={16} />
           New Combo
         </button>
-
-        {/* View toggle */}
-        <div className="flex rounded border border-gray-300 dark:border-gray-600">
-          <button
-            className={`p-1 ${viewMode === "list" ? "bg-gray-200 dark:bg-gray-600" : "hover:bg-gray-100 dark:hover:bg-gray-700"}`}
-            onClick={() => setViewMode("list")}
-            aria-label="List view"
-            data-testid="view-list-button"
-          >
-            <ListIcon size={16} />
-          </button>
-          <button
-            className={`p-1 ${viewMode === "grid" ? "bg-gray-200 dark:bg-gray-600" : "hover:bg-gray-100 dark:hover:bg-gray-700"}`}
-            onClick={() => setViewMode("grid")}
-            aria-label="Grid view"
-            data-testid="view-grid-button"
-          >
-            <GridIcon size={16} />
-          </button>
-        </div>
       </div>
 
       {/* Content */}

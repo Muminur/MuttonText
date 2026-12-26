@@ -361,10 +361,9 @@ fn insert_via_keystrokes_macos(
                 if !source.is_null() {
                     CFRelease(source as *const c_void);
                 }
-                return Err(SubstitutionError::SimulationFailed(format!(
-                    "CGEventCreateKeyboardEvent failed for '{}'",
-                    ch
-                )));
+                return Err(SubstitutionError::SimulationFailed(
+                    "CGEventCreateKeyboardEvent failed".to_string(),
+                ));
             }
             CGEventKeyboardSetUnicodeString(key_down, len as u64, utf16.as_ptr());
             CGEventPost(HID_EVENT_TAP, key_down);

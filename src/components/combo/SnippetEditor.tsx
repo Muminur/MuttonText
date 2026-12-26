@@ -1,5 +1,5 @@
 // SnippetEditor - Textarea with syntax highlighting for variables
-import { forwardRef, useRef, useEffect, ChangeEvent } from "react";
+import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef } from "react";
 
 interface SnippetEditorProps {
   value: string;
@@ -8,6 +8,8 @@ interface SnippetEditorProps {
   className?: string;
   rows?: number;
   id?: string;
+  "aria-invalid"?: boolean;
+  "aria-describedby"?: string;
 }
 
 // Regex to match variable syntax: #{...}
@@ -37,7 +39,7 @@ function highlightVariables(text: string): React.ReactNode[] {
 
     // Add the highlighted variable
     nodes.push(
-      <span key={`var-${i}`} className="text-blue-600 font-semibold">
+      <span key={`var-${i}`} className="text-blue-600">
         {match[0]}
       </span>,
     );
@@ -54,7 +56,7 @@ function highlightVariables(text: string): React.ReactNode[] {
     );
   }
 
-  // If no matches, return transparent text
+  // If no matches, return the text as it is
   if (nodes.length === 0) {
     nodes.push(
       <span key="text-all" className="text-gray-900 dark:text-gray-100">
@@ -67,35 +69,25 @@ function highlightVariables(text: string): React.ReactNode[] {
 }
 
 export const SnippetEditor = forwardRef<HTMLTextAreaElement, SnippetEditorProps>(
-  ({ value, onChange, placeholder, className = "", rows = 6, id }, ref) => {
-    const localRef = useRef<HTMLTextAreaElement>(null);
+  ({ value, onChange, placeholder, className = "", rows = 6, id, ...ariaProps }, ref) => {
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
     const overlayRef = useRef<HTMLDivElement>(null);
+    useImperativeHandle(ref, () => textareaRef.current!);
 
-    // Use external ref or internal ref
-    const textareaRef = (ref as React.RefObject<HTMLTextAreaElement>) || localRef;
-
-    // Sync scroll position between textarea and overlay
-    useEffect(() => {
+    const syncScroll = useCallback(() => {
       const textarea = textareaRef.current;
       const overlay = overlayRef.current;
-
       if (!textarea || !overlay) return;
+      overlay.scrollTop = textarea.scrollTop;
+      overlay.scrollLeft = textarea.scrollLeft;
+    }, []);
 
-      const syncScroll = () => {
-        overlay.scrollTop = textarea.scrollTop;
-        overlay.scrollLeft = textarea.scrollLeft;
-      };
+    // The overlay may have been too short for the position until now.
+    useLayoutEffect(syncScroll, [syncScroll, value]);
 
-      textarea.addEventListener("scroll", syncScroll);
-      return () => textarea.removeEventListener("scroll", syncScroll);
-    }, [textareaRef]);
-
-    const handleChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
-      onChange(e.target.value);
-    };
-
-    // Base styles shared between textarea and overlay
-    const baseStyles = `font-mono text-sm leading-6 px-3 py-2 ${className}`;
+    // Everything that decides where a line ends has to be the same for both layers.
+    // That includes a scrollbar that is always there, because it takes some width.
+    const baseStyles = `font-mono text-sm leading-6 px-3 py-2 border rounded-lg whitespace-pre-wrap break-words overflow-x-hidden overflow-y-scroll ${className}`;
 
     return (
       <div className="relative">
@@ -103,7 +95,7 @@ export const SnippetEditor = forwardRef<HTMLTextAreaElement, SnippetEditorProps>
         <div
           ref={overlayRef}
           data-testid="syntax-overlay"
-          className={`${baseStyles} absolute inset-0 pointer-events-none overflow-hidden whitespace-pre-wrap break-words border border-transparent rounded-lg`}
+          className={`${baseStyles} absolute inset-0 pointer-events-none border-transparent`}
           aria-hidden="true"
         >
           {highlightVariables(value)}
@@ -116,12 +108,14 @@ export const SnippetEditor = forwardRef<HTMLTextAreaElement, SnippetEditorProps>
           ref={textareaRef}
           id={id}
           value={value}
-          onChange={handleChange}
+          onChange={(e) => onChange(e.target.value)}
+          onScroll={syncScroll}
           placeholder={placeholder}
           rows={rows}
-          className={`${baseStyles} relative bg-transparent border border-gray-300 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none w-full caret-gray-900 dark:caret-gray-100`}
+          className={`${baseStyles} relative block bg-transparent border-gray-300 dark:border-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none w-full caret-gray-900 dark:caret-gray-100`}
           style={{ color: "transparent" }}
           spellCheck={false}
+          {...ariaProps}
         />
       </div>
     );

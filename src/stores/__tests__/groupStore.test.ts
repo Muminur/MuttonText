@@ -74,8 +74,62 @@ describe("groupStore", () => {
     const failure = { code: "VALIDATION_ERROR", message: "Cannot delete the default group" };
     vi.mocked(invoke).mockRejectedValue(failure);
     await expect(useGroupStore.getState().deleteGroup("default")).rejects.toBe(failure);
-    expect(useGroupStore.getState().error).toBe(failure.message);
+    expect(useComboStore.getState().actionError).toBe(failure.message);
+    // `error` is about loading and shown in the sidebar.
+    expect(useGroupStore.getState().error).toBeNull();
     expect(useGroupStore.getState().groups).toHaveLength(2);
+  });
+
+  it("leaves it to the dialog to say why a group was not saved", async () => {
+    const failure = { code: "VALIDATION_ERROR", message: "A group named 'Work' already exists" };
+    vi.mocked(invoke).mockRejectedValue(failure);
+    const { createGroup, updateGroup } = useGroupStore.getState();
+    const input = { name: "Work", description: "", enabled: true };
+    await expect(createGroup(input)).rejects.toBe(failure);
+    await expect(updateGroup("default", input)).rejects.toBe(failure);
+    expect(useGroupStore.getState().error).toBeNull();
+  });
+
+  it("saves the order of the groups", async () => {
+    const order = [backend.groups[1], backend.groups[0]];
+    const saved = useGroupStore.getState().reorderGroups(order);
+    // It does not wait for the backend, or the row would jump back for a moment.
+    expect(useGroupStore.getState().groups).toEqual(order);
+    await saved;
+    expect(invoke).toHaveBeenCalledWith("reorder_groups", { ids: ["work", "default"] });
+    expect(useGroupStore.getState().groups).toEqual(order);
+  });
+
+  it("shows the old order and the reason if the new one could not be saved", async () => {
+    const failure = { code: "STORAGE_ERROR", message: "combos.json could not be written" };
+    vi.mocked(invoke).mockRejectedValueOnce(failure);
+    const order = [...backend.groups].reverse();
+    await expect(useGroupStore.getState().reorderGroups(order)).rejects.toBe(failure);
+    expect(useGroupStore.getState().groups).toEqual(backend.groups);
+    expect(useComboStore.getState().actionError).toBe(failure.message);
+  });
+
+  it("shows the order of the backend after overlapping changes", async () => {
+    const [first, work] = backend.groups;
+    const other = group("other");
+    const third = group("third");
+    backend.groups = [first, work, other];
+    useGroupStore.setState({ groups: backend.groups });
+    let fail: (reason: unknown) => void;
+    vi.mocked(invoke).mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    const { reorderGroups, createGroup } = useGroupStore.getState();
+    const rejected = reorderGroups([other, first, work]);
+    // The user goes on before the backend has rejected the first order.
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    await reorderGroups([other, work, first]);
+    vi.mocked(invoke).mockResolvedValueOnce(third);
+    await createGroup({ name: "third", description: "", enabled: true });
+    backend.groups = [other, work, first, third];
+
+    fail!({ code: "STORAGE_ERROR", message: "disk full" });
+    await expect(rejected).rejects.toBeDefined();
+    expect(useGroupStore.getState().groups).toEqual(backend.groups);
+    expect(useComboStore.getState().actionError).toBe("disk full");
   });
 
   it("shows failures of the sidebar actions above the combo list", async () => {

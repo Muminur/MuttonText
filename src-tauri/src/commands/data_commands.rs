@@ -8,11 +8,11 @@ use tauri::{AppHandle, Manager};
 use crate::commands::error::CommandError;
 use crate::managers::backup_manager::{BackupInfo, BackupManager};
 use crate::managers::combo_manager::{ComboManager, ComboManagerError};
-use crate::managers::export_manager::{ExportFormat, ExportManager};
+use crate::managers::export_manager::{write_export, ExportFormat, ExportManager};
 use crate::managers::import_manager::{
     ConflictResolution, ImportFormat, ImportManager, ImportPreview, ImportResult, ParsedImport,
 };
-use crate::managers::update_manager::{UpdateManager, VersionInfo};
+use crate::managers::update_manager::{UpdateManager, UpdateStatus, VersionInfo};
 use crate::models::combo::Combo;
 use crate::models::group::Group;
 use crate::models::preferences::Preferences;
@@ -300,6 +300,33 @@ pub fn export_combos(
     Ok(ExportManager::export_to_format(&combos, &groups, fmt)?)
 }
 
+/// Writes an export into the user's downloads folder and returns the path of the
+/// new file.
+#[tauri::command]
+pub fn export_combos_to_file(
+    format: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, CommandError> {
+    let file_format = parse_export_format(&format)?;
+    let content = export_combos(format, state)?;
+    // Not every Linux desktop has a downloads folder.
+    let downloads = dirs::download_dir().filter(|dir| dir.is_dir());
+    let error = |message: String| CommandError {
+        code: "EXPORT_ERROR".to_string(),
+        message,
+    };
+    let dir = downloads
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| error("There is no folder to write the export to".to_string()))?;
+    let path = write_export(&dir, file_format, &content).map_err(|e| {
+        error(format!(
+            "The export could not be written to {}: {e}",
+            dir.display()
+        ))
+    })?;
+    Ok(path.display().to_string())
+}
+
 /// Create a new backup.
 #[tauri::command]
 pub fn create_backup(
@@ -350,37 +377,28 @@ pub fn delete_backup(
     Ok(lock(&backup_state.backup_manager).delete_backup(&backup_id)?)
 }
 
-/// Check for available updates given latest version info.
+/// Tells whether the latest release is newer than this version.
 #[tauri::command]
 pub fn check_for_updates(
     update_state: tauri::State<'_, UpdateState>,
+    prefs_state: tauri::State<'_, PreferencesState>,
     latest: VersionInfo,
-) -> Result<bool, CommandError> {
-    let mgr = update_state
-        .update_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "INTERNAL_ERROR".to_string(),
-            message: "Lock poisoned".to_string(),
-        })?;
-    Ok(mgr.check_update_available(&latest))
+) -> Result<UpdateStatus, CommandError> {
+    let skipped = prefs_state.read(|manager| manager.get().skipped_update_version.clone())?;
+    let manager = lock(&update_state.update_manager);
+    Ok(manager.check(&latest.version, skipped.as_deref()))
 }
 
-/// Skip a specific version for updates.
+/// Skips a version: it is not reported any more, also after a restart.
 #[tauri::command]
 pub fn skip_update_version(
-    update_state: tauri::State<'_, UpdateState>,
+    prefs_state: tauri::State<'_, PreferencesState>,
+    engine_state: tauri::State<'_, EngineState>,
     version: String,
 ) -> Result<(), CommandError> {
-    let mut mgr = update_state
-        .update_manager
-        .lock()
-        .map_err(|_| CommandError {
-            code: "INTERNAL_ERROR".to_string(),
-            message: "Lock poisoned".to_string(),
-        })?;
-    mgr.skip_version(&version);
-    Ok(())
+    prefs_state.change(&engine_state, |manager| {
+        manager.skip_update_version(version)
+    })
 }
 
 #[cfg(test)]
@@ -688,7 +706,7 @@ mod tests {
         let off = t.add_combo("off", "text");
         t.change(|m| m.toggle_combo(off.id)).unwrap();
         t.change(|m| {
-            let work = m.create_group("Work".into(), "".into())?.id;
+            let work = m.create_group("Work".into(), "".into(), true)?.id;
             m.move_combo_to_group(off.id, work)?;
             m.toggle_group(work)
         })

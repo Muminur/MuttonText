@@ -1,5 +1,9 @@
 //! Export functionality for combos and groups to various formats.
 
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -31,6 +35,38 @@ struct MuttonTextFile {
     schema_version: u32,
     combos: Vec<Combo>,
     groups: Vec<Group>,
+}
+
+/// Writes an export into the directory `dir` and returns the path of the new file.
+/// A file that exists already is not replaced.
+pub fn write_export(dir: &Path, format: ExportFormat, content: &str) -> io::Result<PathBuf> {
+    let extension = match format {
+        ExportFormat::MuttonTextJson => "json",
+        ExportFormat::TextExpanderCsv | ExportFormat::CheatsheetCsv => "csv",
+    };
+    let mut number = 1;
+    loop {
+        let name = match number {
+            1 => format!("muttontext-export.{extension}"),
+            _ => format!("muttontext-export-{number}.{extension}"),
+        };
+        let path = dir.join(name);
+        match File::create_new(&path) {
+            Ok(mut file) => {
+                let written = file.write_all(content.as_bytes());
+                return match written.and_then(|()| file.sync_all()) {
+                    Ok(()) => Ok(path),
+                    Err(e) => {
+                        // Half an export must not look like a whole one.
+                        let _ = fs::remove_file(&path);
+                        Err(e)
+                    }
+                };
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 pub struct ExportManager;
@@ -133,6 +169,46 @@ mod tests {
     use super::*;
     use crate::models::combo::ComboBuilder;
     use crate::models::group::Group;
+
+    // ── Writing the file ─────────────────────────────────────────
+
+    #[test]
+    fn test_write_export_never_replaces_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |format, content| {
+            let path = write_export(dir.path(), format, content).unwrap();
+            assert_eq!(path.parent(), Some(dir.path()));
+            path.file_name().unwrap().to_string_lossy().into_owned()
+        };
+        let names = [
+            write(ExportFormat::MuttonTextJson, "one"),
+            write(ExportFormat::MuttonTextJson, "two"),
+            write(ExportFormat::MuttonTextJson, "three"),
+            write(ExportFormat::TextExpanderCsv, "four"),
+            write(ExportFormat::CheatsheetCsv, "five"),
+        ];
+        assert_eq!(
+            names,
+            [
+                "muttontext-export.json",
+                "muttontext-export-2.json",
+                "muttontext-export-3.json",
+                "muttontext-export.csv",
+                "muttontext-export-2.csv",
+            ]
+        );
+        for (name, content) in names.iter().zip(["one", "two", "three", "four", "five"]) {
+            let written = std::fs::read_to_string(dir.path().join(name)).unwrap();
+            assert_eq!(written, content);
+        }
+    }
+
+    #[test]
+    fn test_write_export_reports_a_directory_that_cannot_be_written_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert!(write_export(&missing, ExportFormat::MuttonTextJson, "").is_err());
+    }
 
     fn test_combo(keyword: &str, snippet: &str, name: &str, group_id: uuid::Uuid) -> Combo {
         ComboBuilder::new()

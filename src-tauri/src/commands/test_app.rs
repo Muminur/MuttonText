@@ -13,8 +13,7 @@ use crate::managers::combo_manager::{ComboManager, ComboManagerError};
 use crate::managers::combo_storage::ComboStorage;
 use crate::managers::engine_manager::EngineManager;
 use crate::managers::preferences_manager::{PreferencesError, PreferencesManager};
-use crate::models::combo::Combo;
-use crate::models::matching::MatchingMode;
+use crate::models::combo::{Combo, ComboBuilder};
 use crate::models::preferences::Preferences;
 
 /// An app whose files live in a temporary directory.
@@ -65,14 +64,12 @@ impl TestApp {
         snippet: &str,
         group_id: Uuid,
     ) -> Result<Combo, ComboManagerError> {
-        let mode = MatchingMode::Strict;
         manager.create_combo(
-            keyword.into(),
-            keyword.into(),
-            snippet.into(),
-            group_id,
-            mode,
-            false,
+            ComboBuilder::new()
+                .name(keyword)
+                .keyword(keyword)
+                .snippet(snippet)
+                .group_id(group_id),
         )
     }
 

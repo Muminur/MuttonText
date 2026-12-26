@@ -1,6 +1,7 @@
 import React from "react";
 import type { Preferences } from "@/lib/types";
 import { useTheme } from "@/hooks/useTheme";
+import { CheckboxField } from "./CheckboxField";
 
 interface AppearanceTabProps {
   preferences: Preferences;
@@ -20,14 +21,18 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({ preferences, onCha
 
       <div className="space-y-4">
         <div className="space-y-2">
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+          <span
+            id="theme-label"
+            className="block text-sm font-medium text-gray-700 dark:text-gray-300"
+          >
             Theme
-          </label>
-          <div className="flex gap-3">
+          </span>
+          <div className="flex gap-3" role="group" aria-labelledby="theme-label">
             {(["system", "light", "dark"] as const).map((theme) => (
               <button
                 key={theme}
                 onClick={() => update({ theme })}
+                aria-pressed={preferences.theme === theme}
                 className={`flex-1 rounded border px-4 py-2 text-sm capitalize transition-colors ${
                   preferences.theme === theme
                     ? "border-blue-500 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400"
@@ -40,56 +45,26 @@ export const AppearanceTab: React.FC<AppearanceTabProps> = ({ preferences, onCha
           </div>
         </div>
 
-        <label className="flex items-center gap-3">
-          <input
-            type="checkbox"
-            checked={preferences.showSystemTray}
-            onChange={(e) => update({ showSystemTray: e.target.checked })}
-            className="h-4 w-4 rounded border-gray-300 text-blue-600"
-          />
-          <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Show in system tray
-            </span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Display icon in the system notification area
-            </p>
-          </div>
-        </label>
-
-        <label className="flex items-center gap-3">
-          <input
-            type="checkbox"
-            checked={preferences.startAtLogin}
-            onChange={(e) => update({ startAtLogin: e.target.checked })}
-            className="h-4 w-4 rounded border-gray-300 text-blue-600"
-          />
-          <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Start at login
-            </span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Launch MuttonText when you log in
-            </p>
-          </div>
-        </label>
-
-        <label className="flex items-center gap-3">
-          <input
-            type="checkbox"
-            checked={preferences.startMinimized}
-            onChange={(e) => update({ startMinimized: e.target.checked })}
-            className="h-4 w-4 rounded border-gray-300 text-blue-600"
-          />
-          <div>
-            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Start minimized
-            </span>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              Start minimized to system tray
-            </p>
-          </div>
-        </label>
+        <CheckboxField
+          label="Show in system tray"
+          description="Display an icon in the system notification area."
+          checked={preferences.showSystemTray}
+          onChange={(showSystemTray) => update({ showSystemTray })}
+          unavailable
+        />
+        <CheckboxField
+          label="Start at login"
+          description="Launch MuttonText when you log in"
+          checked={preferences.startAtLogin}
+          onChange={(startAtLogin) => update({ startAtLogin })}
+        />
+        <CheckboxField
+          label="Start minimized"
+          description="Start minimized to the system tray."
+          checked={preferences.startMinimized}
+          onChange={(startMinimized) => update({ startMinimized })}
+          unavailable
+        />
       </div>
     </div>
   );

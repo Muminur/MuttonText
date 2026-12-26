@@ -165,6 +165,7 @@ pub fn run() {
             commands::combo_commands::duplicate_combo,
             commands::combo_commands::move_combo_to_group,
             commands::combo_commands::toggle_combo,
+            commands::combo_commands::set_combos_enabled,
             commands::combo_commands::get_keyword_warning,
             // Group commands
             commands::group_commands::get_all_groups,
@@ -173,6 +174,7 @@ pub fn run() {
             commands::group_commands::update_group,
             commands::group_commands::delete_group,
             commands::group_commands::toggle_group,
+            commands::group_commands::reorder_groups,
             // Picker commands
             commands::picker_commands::open_picker_window,
             commands::picker_commands::close_picker_window,
@@ -199,6 +201,7 @@ pub fn run() {
             commands::data_commands::import_combos,
             commands::data_commands::preview_import,
             commands::data_commands::export_combos,
+            commands::data_commands::export_combos_to_file,
             commands::data_commands::create_backup,
             commands::data_commands::restore_backup,
             commands::data_commands::list_backups,

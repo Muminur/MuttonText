@@ -1,47 +1,71 @@
 // ComboList - Displays combos in a virtualized grid view with sorting and filtering
 import { useState, useMemo, useCallback, useRef } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { Search, ChevronUp, ChevronDown } from "lucide-react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import type { Range } from "@tanstack/react-virtual";
+import { ChevronUp, ChevronDown } from "lucide-react";
 import { useComboStore } from "../../stores/comboStore";
 import { useGroupStore } from "../../stores/groupStore";
-import { ComboItem } from "./ComboItem";
+import { useDebouncedValue } from "../../hooks/useDebouncedValue";
+import { useRowFocus } from "../../hooks/useRowFocus";
+import { startAction } from "../../lib/errors";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { COLUMNS, ComboItem } from "./ComboItem";
 import { ComboEditor } from "./ComboEditor";
 import type { Combo, CreateComboInput, UpdateComboInput } from "../../lib/types";
 
 type SortField = "name" | "keyword" | "lastUsed" | "useCount";
 type SortDirection = "asc" | "desc";
 
+const SEARCH_DELAY_MS = 300;
+
+interface SortableHeaderProps {
+  label: string;
+  /** Undefined unless the list is sorted by this column */
+  direction?: SortDirection;
+  onSort: () => void;
+}
+
+function SortableHeader({ label, direction, onSort }: SortableHeaderProps) {
+  const Indicator = direction === "asc" ? ChevronUp : ChevronDown;
+  return (
+    <div
+      role="columnheader"
+      aria-sort={direction && (direction === "asc" ? "ascending" : "descending")}
+    >
+      <button onClick={onSort} className="text-left font-medium hover:text-blue-600">
+        {label}
+        {direction && <Indicator className="inline w-4 h-4 ml-1" aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
+
 export function ComboList() {
   const {
     combos,
     loading,
     error,
+    loadCombos,
     actionError,
     setActionError,
+    searchQuery,
     selectedIds,
+    selectCombo,
     selectAll,
-    clearSelection,
     updateCombo,
+    deleteCombo,
   } = useComboStore();
-  const { selectedGroupId } = useGroupStore();
+  const selectedGroupId = useGroupStore((state) => state.selectedGroupId);
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  // The search box is in the toolbar, see ContentArea
+  const debouncedQuery = useDebouncedValue(searchQuery, SEARCH_DELAY_MS);
   const [sortField, setSortField] = useState<SortField>("name");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [editingCombo, setEditingCombo] = useState<Combo | undefined>(undefined);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [deletingCombo, setDeletingCombo] = useState<Combo | undefined>(undefined);
 
   const parentRef = useRef<HTMLDivElement>(null);
-
-  // Debounced search (300ms)
-  const handleSearchChange = useCallback((value: string) => {
-    setSearchQuery(value);
-    const timeout = setTimeout(() => {
-      setDebouncedQuery(value);
-    }, 300);
-    return () => clearTimeout(timeout);
-  }, []);
 
   // Filter and sort combos
   const filteredAndSortedCombos = useMemo(() => {
@@ -94,13 +118,32 @@ export function ComboList() {
     return result;
   }, [combos, selectedGroupId, debouncedQuery, sortField, sortDirection]);
 
+  const visibleIds = useMemo(
+    () => filteredAndSortedCombos.map((c) => c.id),
+    [filteredAndSortedCombos],
+  );
+
+  const scrollToIndex = useRef((_index: number) => {});
+  const { activeIndex, getRowProps } = useRowFocus(
+    visibleIds,
+    useCallback((index: number) => scrollToIndex.current(index), []),
+  );
+
   // Virtualizer for performance
   const rowVirtualizer = useVirtualizer({
-    count: filteredAndSortedCombos.length,
+    count: visibleIds.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 56,
+    getItemKey: useCallback((index: number) => visibleIds[index], [visibleIds]),
+    // The row that is in the tab order has to exist, wherever the list is scrolled to.
+    rangeExtractor: useCallback(
+      (range: Range) =>
+        [...new Set([activeIndex, ...defaultRangeExtractor(range)])].sort((a, b) => a - b),
+      [activeIndex],
+    ),
     overscan: 5,
   });
+  scrollToIndex.current = (index) => rowVirtualizer.scrollToIndex(index);
 
   // Handle column header click for sorting
   const handleSort = (field: SortField) => {
@@ -114,31 +157,24 @@ export function ComboList() {
     }
   };
 
-  // Render sort indicator
-  const SortIndicator = ({ field }: { field: SortField }) => {
-    if (sortField !== field) return null;
-    return sortDirection === "asc" ? (
-      <ChevronUp className="inline w-4 h-4 ml-1" />
-    ) : (
-      <ChevronDown className="inline w-4 h-4 ml-1" />
-    );
-  };
-
-  // Handle select all/none
-  const handleSelectAll = () => {
-    const allIds = filteredAndSortedCombos.map((c) => c.id);
-    if (selectedIds.size === allIds.length) {
-      clearSelection();
-    } else {
-      selectAll(allIds);
-    }
-  };
+  const sortableHeader = (label: string, field: SortField) => (
+    <SortableHeader
+      label={label}
+      direction={sortField === field ? sortDirection : undefined}
+      onSort={() => handleSort(field)}
+    />
+  );
 
   // Check if all visible combos are selected
-  const allSelected =
-    filteredAndSortedCombos.length > 0 &&
-    filteredAndSortedCombos.every((c) => selectedIds.has(c.id));
-  const someSelected = filteredAndSortedCombos.some((c) => selectedIds.has(c.id)) && !allSelected;
+  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+  const someSelected = visibleIds.some((id) => selectedIds.has(id)) && !allSelected;
+
+  // Select or deselect the visible combos. The others stay as they are.
+  const handleSelectAll = () => {
+    const ids = new Set(selectedIds);
+    visibleIds.forEach((id) => (allSelected ? ids.delete(id) : ids.add(id)));
+    selectAll([...ids]);
+  };
 
   // Handle edit combo
   const handleEditCombo = (combo: Combo) => {
@@ -166,9 +202,17 @@ export function ComboList() {
   if (error) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div className="text-red-500">
-          <div className="font-semibold">Error loading combos</div>
-          <div className="text-sm">{error}</div>
+        <div role="alert" className="space-y-3 text-center">
+          <div className="text-red-500">
+            <div className="font-semibold">Error loading combos</div>
+            <div className="text-sm">{error}</div>
+          </div>
+          <button
+            onClick={loadCombos}
+            className="rounded border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
+          >
+            Try again
+          </button>
         </div>
       </div>
     );
@@ -176,21 +220,6 @@ export function ComboList() {
 
   return (
     <div className="flex flex-col h-full">
-      {/* Search bar */}
-      <div className="p-4 border-b border-gray-200 dark:border-gray-700">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search combos..."
-            value={searchQuery}
-            onChange={(e) => handleSearchChange(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-            aria-label="Search combos"
-          />
-        </div>
-      </div>
-
       {actionError && (
         <div
           role="alert"
@@ -215,13 +244,21 @@ export function ComboList() {
             </div>
           </div>
         ) : (
-          <>
+          <div
+            role="grid"
+            aria-label="Combos"
+            aria-multiselectable="true"
+            aria-rowcount={visibleIds.length + 1}
+            className="flex min-h-0 flex-1 flex-col"
+          >
             {/* Header - grid layout matching rows */}
             <div
-              className="grid items-center bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3 sticky top-0 z-10"
-              style={{ gridTemplateColumns: "40px 1fr 120px 1fr 120px 120px 80px" }}
+              role="row"
+              aria-rowindex={1}
+              className="grid items-center bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3"
+              style={{ gridTemplateColumns: COLUMNS }}
             >
-              <div className="flex items-center justify-center">
+              <div role="columnheader" className="flex items-center justify-center">
                 <input
                   type="checkbox"
                   checked={allSelected}
@@ -232,43 +269,28 @@ export function ComboList() {
                   }}
                   onChange={handleSelectAll}
                   className="w-4 h-4 cursor-pointer"
+                  aria-label={allSelected ? "Deselect all" : "Select all"}
                   title={allSelected ? "Deselect all" : "Select all"}
                 />
               </div>
-              <button
-                onClick={() => handleSort("name")}
-                className="text-left font-medium hover:text-blue-600"
-              >
-                Name
-                <SortIndicator field="name" />
-              </button>
-              <button
-                onClick={() => handleSort("keyword")}
-                className="text-left font-medium hover:text-blue-600"
-              >
-                Keyword
-                <SortIndicator field="keyword" />
-              </button>
-              <div className="text-left font-medium">Snippet</div>
-              <div className="text-left font-medium">Group</div>
-              <button
-                onClick={() => handleSort("lastUsed")}
-                className="text-left font-medium hover:text-blue-600"
-              >
-                Last Used
-                <SortIndicator field="lastUsed" />
-              </button>
-              <div className="text-center font-medium">Enabled</div>
+              {sortableHeader("Name", "name")}
+              {sortableHeader("Keyword", "keyword")}
+              <div role="columnheader" className="text-left font-medium">
+                Snippet
+              </div>
+              <div role="columnheader" className="text-left font-medium">
+                Group
+              </div>
+              {sortableHeader("Last Used", "lastUsed")}
+              <div role="columnheader" className="text-center font-medium">
+                Enabled
+              </div>
             </div>
 
             {/* Virtualized body */}
-            <div
-              ref={parentRef}
-              className="flex-1 overflow-auto"
-              role="list"
-              aria-label="Combos list"
-            >
+            <div ref={parentRef} role="rowgroup" tabIndex={-1} className="flex-1 overflow-auto">
               <div
+                role="presentation"
                 style={{
                   height: `${rowVirtualizer.getTotalSize()}px`,
                   width: "100%",
@@ -277,9 +299,12 @@ export function ComboList() {
               >
                 {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                   const combo = filteredAndSortedCombos[virtualRow.index];
+                  const toggleSelected = () => selectCombo(combo.id, { ctrl: true });
+                  const handleDelete = () => setDeletingCombo(combo);
                   return (
                     <div
                       key={virtualRow.key}
+                      role="presentation"
                       data-index={virtualRow.index}
                       ref={rowVirtualizer.measureElement}
                       style={{
@@ -290,15 +315,35 @@ export function ComboList() {
                         transform: `translateY(${virtualRow.start}px)`,
                       }}
                     >
-                      <ComboItem combo={combo} onEdit={handleEditCombo} />
+                      <ComboItem
+                        combo={combo}
+                        rowIndex={virtualRow.index + 2}
+                        rowProps={getRowProps(combo.id, {
+                          onEnter: () => handleEditCombo(combo),
+                          onSpace: toggleSelected,
+                          onDelete: handleDelete,
+                        })}
+                        onSelect={(options) => selectCombo(combo.id, { ...options, visibleIds })}
+                        onEdit={() => handleEditCombo(combo)}
+                        onDelete={handleDelete}
+                      />
                     </div>
                   );
                 })}
               </div>
             </div>
-          </>
+          </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={deletingCombo !== undefined}
+        title="Delete Combo"
+        description={`Are you sure you want to delete “${deletingCombo?.name || deletingCombo?.keyword}”? This action cannot be undone.`}
+        confirmLabel="Delete"
+        onConfirm={() => deletingCombo && startAction(deleteCombo(deletingCombo.id))}
+        onClose={() => setDeletingCombo(undefined)}
+      />
 
       {/* Combo Editor Dialog */}
       <ComboEditor

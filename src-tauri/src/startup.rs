@@ -598,7 +598,7 @@ mod tests {
         // It works again while the app is running, with everything still in it.
         fs::remove_dir(&path).unwrap();
         fs::write(&path, healthy).unwrap();
-        let error = data.combos.create_group("Work".into(), "".into());
+        let error = data.combos.create_group("Work".into(), "".into(), true);
         assert!(error.is_err());
         assert_eq!(fs::read(&path).unwrap(), healthy);
 
@@ -772,7 +772,7 @@ mod tests {
 
         let mut data = open_user_data(dir.path());
         data.combos
-            .create_group("Work 2".into(), "".into())
+            .create_group("Work 2".into(), "".into(), true)
             .unwrap();
         data.preferences.reset_to_defaults().unwrap();
         assert_eq!(files(&dir, "combos.json.v99"), [combos.as_bytes()]);

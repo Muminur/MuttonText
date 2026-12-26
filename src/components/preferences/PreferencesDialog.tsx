@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { XIcon } from "lucide-react";
+import * as Tabs from "@radix-ui/react-tabs";
 import type { Preferences } from "@/lib/types";
 import { usePreferencesStore } from "@/stores/preferencesStore";
+import { startAction } from "@/lib/errors";
+import { ConfirmDialog } from "../common/ConfirmDialog";
+import { Modal } from "../common/Modal";
 import { BehaviorTab } from "./BehaviorTab";
 import { AppearanceTab } from "./AppearanceTab";
 import { ShortcutsTab } from "./ShortcutsTab";
@@ -18,14 +21,20 @@ const TABS = [
   { id: "advanced", label: "Advanced" },
 ] as const;
 
-type TabId = (typeof TABS)[number]["id"];
+export type TabId = (typeof TABS)[number]["id"];
 
 interface PreferencesDialogProps {
   isOpen: boolean;
+  /** The tab to show when the dialog opens */
+  initialTab?: TabId;
   onClose: () => void;
 }
 
-export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, onClose }) => {
+export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({
+  isOpen,
+  initialTab = "behavior",
+  onClose,
+}) => {
   const {
     preferences,
     loading,
@@ -36,22 +45,26 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
     resetPreferences,
   } = usePreferencesStore();
 
-  const [activeTab, setActiveTab] = useState<TabId>("behavior");
+  const [activeTab, setActiveTab] = useState<TabId>(initialTab);
   const [draft, setDraft] = useState<Preferences | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const savedThemeRef = useRef<string | undefined>();
 
   useEffect(() => {
     if (isOpen) {
       // eslint-disable-next-line react-hooks/exhaustive-deps
       savedThemeRef.current = preferences?.theme;
+      setActiveTab(initialTab);
       loadPreferences();
     }
-    // intentionally omit preferences?.theme — only capture on open
+    // intentionally omit preferences?.theme and initialTab — only capture on open
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, loadPreferences]);
 
   const handleCancel = useCallback(() => {
+    // The end of saving would close the dialog that has been opened in the meantime.
+    if (saving) return;
     const root = document.documentElement;
     if (savedThemeRef.current === "dark") {
       root.classList.add("dark");
@@ -64,15 +77,13 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
       else root.classList.remove("dark");
     }
     onClose();
-  }, [onClose]);
+  }, [saving, onClose]);
 
   useEffect(() => {
     if (isOpen && preferences) {
       setDraft({ ...preferences });
     }
   }, [isOpen, preferences]);
-
-  if (!isOpen) return null;
 
   const handleSave = async () => {
     if (!draft) return;
@@ -88,19 +99,9 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
   };
 
   const handleReset = async () => {
-    try {
-      await resetPreferences();
-      // The defaults are saved already; Cancel must not bring the old theme back
-      savedThemeRef.current = usePreferencesStore.getState().preferences?.theme;
-    } catch {
-      // error is set in store
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      handleCancel();
-    }
+    await resetPreferences();
+    // The defaults are saved already; Cancel must not bring the old theme back
+    savedThemeRef.current = usePreferencesStore.getState().preferences?.theme;
   };
 
   const renderTab = () => {
@@ -111,7 +112,7 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
       case "appearance":
         return <AppearanceTab preferences={draft} onChange={setDraft} />;
       case "shortcuts":
-        return <ShortcutsTab preferences={draft} onChange={setDraft} />;
+        return <ShortcutsTab preferences={draft} />;
       case "data":
         return <DataTab preferences={draft} onChange={setDraft} />;
       case "updates":
@@ -122,111 +123,95 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-      onKeyDown={handleKeyDown}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Preferences"
+    <Modal
+      open={isOpen}
+      onClose={handleCancel}
+      title="Preferences"
+      description="Changes apply when you save them"
+      className="h-[520px] w-[680px]"
     >
-      <div className="flex h-[520px] w-[680px] flex-col rounded-lg bg-white dark:bg-gray-800 shadow-xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-gray-200 dark:border-gray-700 px-6 py-4">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Preferences</h2>
+      {/* Body */}
+      <Tabs.Root
+        value={activeTab}
+        onValueChange={(tab) => setActiveTab(tab as TabId)}
+        orientation="vertical"
+        className="flex flex-1 overflow-hidden"
+      >
+        <Tabs.List
+          className="w-40 border-r border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 py-2"
+          aria-label="Preference categories"
+        >
+          {TABS.map((tab) => (
+            <Tabs.Trigger
+              key={tab.id}
+              value={tab.id}
+              className="block w-full px-4 py-2 text-left text-sm text-gray-600 transition-colors hover:bg-gray-100 focus-visible:-outline-offset-2 data-[state=active]:bg-blue-50 data-[state=active]:font-medium data-[state=active]:text-blue-700 dark:text-gray-400 dark:hover:bg-gray-800 dark:data-[state=active]:bg-blue-900/30 dark:data-[state=active]:text-blue-400"
+            >
+              {tab.label}
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
+
+        <Tabs.Content value={activeTab} className="flex-1 overflow-y-auto p-6">
+          {loading ? (
+            <p className="text-sm text-gray-500">Loading preferences...</p>
+          ) : loadError ? (
+            <div role="alert" className="space-y-3 text-sm">
+              <p className="text-red-500">The preferences could not be loaded: {loadError}</p>
+              <button
+                onClick={loadPreferences}
+                className="rounded border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
+              >
+                Try again
+              </button>
+            </div>
+          ) : (
+            renderTab()
+          )}
+        </Tabs.Content>
+      </Tabs.Root>
+
+      {error && (
+        <p role="alert" className="px-6 py-2 text-sm text-red-500">
+          {error}
+        </p>
+      )}
+
+      {/* Footer. Without the stored preferences, saving would overwrite them unseen. */}
+      <div className="flex items-center justify-between border-t border-gray-200 dark:border-gray-700 px-6 py-3">
+        <button
+          onClick={() => setConfirmingReset(true)}
+          disabled={loading || loadError !== null}
+          className="rounded border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
+        >
+          Reset to Defaults
+        </button>
+        <div className="flex gap-2">
           <button
             onClick={handleCancel}
-            className="rounded p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 hover:text-gray-600 dark:hover:text-gray-300"
-            aria-label="Close"
+            disabled={saving}
+            className="rounded border border-gray-300 dark:border-gray-600 px-4 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
           >
-            <XIcon size={18} />
+            Cancel
           </button>
-        </div>
-
-        {/* Body */}
-        <div className="flex flex-1 overflow-hidden">
-          {/* Tab sidebar */}
-          <nav
-            className="w-40 border-r border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 py-2"
-            role="tablist"
-            aria-label="Preference categories"
-            aria-orientation="vertical"
-          >
-            {TABS.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                aria-controls={`tabpanel-${tab.id}`}
-                id={`tab-${tab.id}`}
-                className={`block w-full px-4 py-2 text-left text-sm transition-colors ${
-                  activeTab === tab.id
-                    ? "bg-blue-50 dark:bg-blue-900/30 font-medium text-blue-700 dark:text-blue-400"
-                    : "text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </nav>
-
-          {/* Tab content */}
-          <div
-            className="flex-1 overflow-y-auto p-6"
-            role="tabpanel"
-            id={`tabpanel-${activeTab}`}
-            aria-labelledby={`tab-${activeTab}`}
-          >
-            {loading ? (
-              <p className="text-sm text-gray-500">Loading preferences...</p>
-            ) : loadError ? (
-              <div role="alert" className="space-y-3 text-sm">
-                <p className="text-red-500">The preferences could not be loaded: {loadError}</p>
-                <button
-                  onClick={loadPreferences}
-                  className="rounded border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
-                >
-                  Try again
-                </button>
-              </div>
-            ) : (
-              renderTab()
-            )}
-          </div>
-        </div>
-
-        {error && (
-          <p role="alert" className="px-6 py-2 text-sm text-red-500">
-            {error}
-          </p>
-        )}
-
-        {/* Footer. Without the stored preferences, saving would overwrite them unseen. */}
-        <div className="flex items-center justify-between border-t border-gray-200 dark:border-gray-700 px-6 py-3">
           <button
-            onClick={handleReset}
-            disabled={loading || loadError !== null}
-            className="rounded border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
+            onClick={handleSave}
+            disabled={saving || loading || loadError !== null || !draft}
+            className="rounded bg-blue-600 px-4 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            Reset to Defaults
+            {saving ? "Saving..." : "Save"}
           </button>
-          <div className="flex gap-2">
-            <button
-              onClick={handleCancel}
-              className="rounded border border-gray-300 dark:border-gray-600 px-4 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleSave}
-              disabled={saving || loading || loadError !== null || !draft}
-              className="rounded bg-blue-600 px-4 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
-            >
-              {saving ? "Saving..." : "Save"}
-            </button>
-          </div>
         </div>
       </div>
-    </div>
+
+      <ConfirmDialog
+        open={confirmingReset}
+        title="Reset Preferences"
+        description="Set all preferences back to their defaults, including the excluded applications? This is saved at once and cannot be undone."
+        confirmLabel="Reset"
+        onConfirm={() => startAction(handleReset())}
+        onClose={() => setConfirmingReset(false)}
+      />
+    </Modal>
   );
 };

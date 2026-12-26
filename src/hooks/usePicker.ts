@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { usePickerStore } from "@/stores/pickerStore";
 import * as api from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
 
 /**
  * Hook to manage picker state and search functionality
@@ -9,19 +10,23 @@ import * as api from "@/lib/tauri";
 export function usePicker() {
   const { setQuery, setResults, setLoading, setError, setSelectedIndex, ...store } =
     usePickerStore();
-  const debounceTimerRef = useRef<number | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  // The number of the latest search; answers to older ones are ignored
+  const searchRef = useRef(0);
+
+  // Forget the search that is waiting or running
+  const cancelSearch = useCallback(() => {
+    clearTimeout(debounceTimerRef.current);
+    return ++searchRef.current;
+  }, []);
 
   // Debounced search function (150ms)
   const search = useCallback(
-    async (query: string) => {
+    (query: string) => {
       setQuery(query);
+      const current = cancelSearch();
+      const isCurrent = () => searchRef.current === current;
 
-      // Clear previous timer
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-
-      // Debounce search
       debounceTimerRef.current = setTimeout(async () => {
         if (!query.trim()) {
           setResults([]);
@@ -34,39 +39,34 @@ export function usePicker() {
 
         try {
           const results = await api.searchCombos(query);
+          if (!isCurrent()) return;
           setResults(results);
         } catch (error) {
-          const errorMessage = error instanceof Error ? error.message : "Failed to search combos";
-          setError(errorMessage);
+          if (!isCurrent()) return;
+          setError(getErrorMessage(error));
           setResults([]);
-        } finally {
-          setLoading(false);
         }
+        setLoading(false);
       }, 150);
     },
-    [setQuery, setResults, setLoading, setError],
+    [cancelSearch, setQuery, setResults, setLoading, setError],
   );
 
   // Clear search
   const clearSearch = useCallback(() => {
+    cancelSearch();
     setQuery("");
     setResults([]);
     setSelectedIndex(0);
-  }, [setQuery, setResults, setSelectedIndex]);
+    setLoading(false);
+  }, [cancelSearch, setQuery, setResults, setSelectedIndex, setLoading]);
 
   // Get selected combo
   const getSelectedCombo = useCallback(() => {
     return store.results[store.selectedIndex] || null;
   }, [store.results, store.selectedIndex]);
 
-  // Cleanup debounce timer on unmount
-  useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-    };
-  }, []);
+  useEffect(() => () => void cancelSearch(), [cancelSearch]);
 
   return {
     ...store,

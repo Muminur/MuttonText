@@ -54,7 +54,7 @@ mod tests {
     use super::*;
     use crate::managers::combo_manager::ComboManager;
     use crate::managers::combo_storage::ComboStorage;
-    use crate::models::matching::MatchingMode;
+    use crate::models::combo::ComboBuilder;
     use std::path::PathBuf;
     use std::sync::mpsc::channel;
 
@@ -71,8 +71,8 @@ mod tests {
             let file = dir.path().join("combos.json");
             let mut manager = ComboManager::new(ComboStorage::new(file.clone())).unwrap();
             let group = manager.default_group().id;
-            let (name, mode) = ("sig".to_string(), MatchingMode::Strict);
-            let combo = manager.create_combo(name.clone(), name, "Bye".into(), group, mode, false);
+            let combo = ComboBuilder::new().keyword("sig").snippet("Bye");
+            let combo = manager.create_combo(combo.group_id(group));
             Self {
                 state: AppState::new(manager),
                 combo: combo.unwrap().id,

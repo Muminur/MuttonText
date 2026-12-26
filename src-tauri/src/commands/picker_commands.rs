@@ -208,7 +208,7 @@ mod tests {
         let t = TestApp::new();
         let first = t.add_combo("first", "text");
         t.change(|m| {
-            let work = m.create_group("Work".into(), "".into())?.id;
+            let work = m.create_group("Work".into(), "".into(), true)?.id;
             TestApp::create(m, "second", "text", work)
         })
         .unwrap();

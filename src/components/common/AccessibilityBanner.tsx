@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { checkAccessibility, requestAccessibility } from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
 
 export function AccessibilityBanner() {
   const [granted, setGranted] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let interval: number | undefined;
 
     const check = async () => {
       try {
-        const result = await invoke<boolean>("check_accessibility");
+        const result = await checkAccessibility();
         setGranted(result);
         if (result && interval) {
           clearInterval(interval);
@@ -31,10 +33,11 @@ export function AccessibilityBanner() {
   if (granted) return null;
 
   const handleRequest = async () => {
+    setError(null);
     try {
-      await invoke("request_accessibility");
-    } catch {
-      // ignore
+      await requestAccessibility();
+    } catch (error) {
+      setError(getErrorMessage(error));
     }
   };
 
@@ -43,6 +46,7 @@ export function AccessibilityBanner() {
       <span>
         Accessibility permission required. Grant access in{" "}
         <strong>System Settings → Privacy & Security → Accessibility</strong>.
+        {error && <span role="alert"> The settings could not be opened: {error}</span>}
       </span>
       <button
         onClick={handleRequest}

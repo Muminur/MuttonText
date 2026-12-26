@@ -22,10 +22,21 @@ pub struct VersionInfo {
     pub published_at: String,
 }
 
+/// What the user should be told about the latest release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateStatus {
+    /// The app is up to date.
+    Latest,
+    /// There is a newer version.
+    Available,
+    /// There is a newer version, but the user has skipped it.
+    Skipped,
+}
+
 /// Manages update checking logic.
 pub struct UpdateManager {
     pub current_version: String,
-    pub skipped_versions: Vec<String>,
     pub last_check: Option<DateTime<Utc>>,
 }
 
@@ -33,32 +44,19 @@ impl UpdateManager {
     pub fn new(current_version: String) -> Self {
         Self {
             current_version,
-            skipped_versions: Vec::new(),
             last_check: None,
         }
     }
 
-    /// Check if the given latest version is newer than current and not skipped.
-    pub fn check_update_available(&self, latest: &VersionInfo) -> bool {
-        if self.is_version_skipped(&latest.version) {
-            return false;
+    /// Compares the latest release with this version. `skipped` is the release
+    /// that the user has skipped.
+    pub fn check(&self, latest: &str, skipped: Option<&str>) -> UpdateStatus {
+        let is_skipped = || skipped.is_some_and(|s| without_prefix(s) == without_prefix(latest));
+        match Self::compare_versions(&self.current_version, latest) {
+            Ok(Ordering::Less) if is_skipped() => UpdateStatus::Skipped,
+            Ok(Ordering::Less) => UpdateStatus::Available,
+            _ => UpdateStatus::Latest,
         }
-        matches!(
-            Self::compare_versions(&self.current_version, &latest.version),
-            Ok(Ordering::Less)
-        )
-    }
-
-    /// Mark a version to be skipped.
-    pub fn skip_version(&mut self, version: &str) {
-        if !self.skipped_versions.contains(&version.to_string()) {
-            self.skipped_versions.push(version.to_string());
-        }
-    }
-
-    /// Check if a version has been skipped.
-    pub fn is_version_skipped(&self, version: &str) -> bool {
-        self.skipped_versions.contains(&version.to_string())
     }
 
     /// Check if enough time has elapsed since the last check.
@@ -74,7 +72,7 @@ impl UpdateManager {
 
     /// Parse a semver string into (major, minor, patch).
     pub fn parse_version(version: &str) -> Result<(u32, u32, u32), UpdateError> {
-        let v = version.strip_prefix('v').unwrap_or(version);
+        let v = without_prefix(version);
         // Strip any pre-release suffix (e.g. "-beta.1")
         let v = v.split('-').next().unwrap_or(v);
         let parts: Vec<&str> = v.split('.').collect();
@@ -93,12 +91,19 @@ impl UpdateManager {
         Ok((major, minor, patch))
     }
 
-    /// Compare two semver strings.
+    /// Compare two semver strings. Two pre-releases of the same version count as
+    /// equal, because only full releases are offered as an update.
     pub fn compare_versions(current: &str, latest: &str) -> Result<Ordering, UpdateError> {
         let c = Self::parse_version(current)?;
         let l = Self::parse_version(latest)?;
-        Ok(c.cmp(&l))
+        let is_release = |version: &str| !version.contains('-');
+        Ok(c.cmp(&l).then(is_release(current).cmp(&is_release(latest))))
     }
+}
+
+/// The tag of a release starts with a "v", its version does not.
+fn without_prefix(version: &str) -> &str {
+    version.strip_prefix('v').unwrap_or(version)
 }
 
 #[cfg(test)]
@@ -169,70 +174,49 @@ mod tests {
     // ── Update Available ─────────────────────────────────────────
 
     #[test]
-    fn test_check_update_available_newer() {
-        let mgr = UpdateManager::new("1.0.0".to_string());
-        let info = VersionInfo {
-            version: "1.1.0".to_string(),
-            release_url: String::new(),
-            release_notes: String::new(),
-            published_at: String::new(),
-        };
-        assert!(mgr.check_update_available(&info));
+    fn test_check() {
+        use UpdateStatus::{Available, Latest, Skipped};
+        let mgr = UpdateManager::new("1.1.0".to_string());
+        for (latest, skipped, expected) in [
+            ("1.2.0", None, Available),
+            ("1.1.0", None, Latest),
+            ("1.0.9", None, Latest),
+            ("1.2.0", Some("1.2.0"), Skipped),
+            // Skipping one version does not hide the next one.
+            ("1.3.0", Some("1.2.0"), Available),
+            // The skipped version has been installed later.
+            ("1.1.0", Some("1.1.0"), Latest),
+            // The "v" of a release tag makes no difference.
+            ("v1.2.0", Some("1.2.0"), Skipped),
+            ("1.2.0", Some("v1.2.0"), Skipped),
+            // A pre-release is not the version that it leads to.
+            ("1.2.0", Some("1.2.0-beta.1"), Available),
+            ("not a version", None, Latest),
+            ("not a version", Some("not a version"), Latest),
+        ] {
+            let status = mgr.check(latest, skipped);
+            assert_eq!(status, expected, "{latest} {skipped:?}");
+        }
     }
 
     #[test]
-    fn test_check_update_available_same() {
-        let mgr = UpdateManager::new("1.0.0".to_string());
-        let info = VersionInfo {
-            version: "1.0.0".to_string(),
-            release_url: String::new(),
-            release_notes: String::new(),
-            published_at: String::new(),
-        };
-        assert!(!mgr.check_update_available(&info));
+    fn test_update_status_serialization_matches_the_frontend_type() {
+        use UpdateStatus::{Available, Latest, Skipped};
+        let json = serde_json::to_value([Latest, Available, Skipped]).unwrap();
+        assert_eq!(json, serde_json::json!(["latest", "available", "skipped"]));
     }
 
     #[test]
-    fn test_check_update_available_older() {
-        let mgr = UpdateManager::new("2.0.0".to_string());
-        let info = VersionInfo {
-            version: "1.0.0".to_string(),
-            release_url: String::new(),
-            release_notes: String::new(),
-            published_at: String::new(),
-        };
-        assert!(!mgr.check_update_available(&info));
-    }
-
-    #[test]
-    fn test_check_update_available_skipped() {
-        let mut mgr = UpdateManager::new("1.0.0".to_string());
-        mgr.skip_version("1.1.0");
-        let info = VersionInfo {
-            version: "1.1.0".to_string(),
-            release_url: String::new(),
-            release_notes: String::new(),
-            published_at: String::new(),
-        };
-        assert!(!mgr.check_update_available(&info));
-    }
-
-    // ── Skip Logic ───────────────────────────────────────────────
-
-    #[test]
-    fn test_skip_version() {
-        let mut mgr = UpdateManager::new("1.0.0".to_string());
-        assert!(!mgr.is_version_skipped("2.0.0"));
-        mgr.skip_version("2.0.0");
-        assert!(mgr.is_version_skipped("2.0.0"));
-    }
-
-    #[test]
-    fn test_skip_version_idempotent() {
-        let mut mgr = UpdateManager::new("1.0.0".to_string());
-        mgr.skip_version("2.0.0");
-        mgr.skip_version("2.0.0");
-        assert_eq!(mgr.skipped_versions.len(), 1);
+    fn test_a_release_is_newer_than_its_pre_release() {
+        for (current, latest, expected) in [
+            ("1.2.0-beta.1", "1.2.0", Ordering::Less),
+            ("1.2.0", "1.2.0-beta.1", Ordering::Greater),
+            ("1.2.0-beta.1", "1.2.0-beta.1", Ordering::Equal),
+            ("1.2.0", "1.3.0-beta.1", Ordering::Less),
+        ] {
+            let order = UpdateManager::compare_versions(current, latest).unwrap();
+            assert_eq!(order, expected, "{current} {latest}");
+        }
     }
 
     // ── Check Timing ─────────────────────────────────────────────

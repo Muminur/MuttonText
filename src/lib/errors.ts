@@ -11,3 +11,11 @@ export function getErrorMessage(error: unknown): string {
     typeof error === "object" && error !== null && "message" in error ? error.message : error;
   return typeof message === "string" && message !== "" ? message : UNKNOWN_ERROR;
 }
+
+/**
+ * Start an action of a store that shows itself why it failed, for example with
+ * `actionError`. There is nothing left to do for the component.
+ */
+export function startAction(action: Promise<unknown>): void {
+  action.catch(() => {});
+}

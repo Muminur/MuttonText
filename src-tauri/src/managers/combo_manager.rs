@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
+use serde::Serialize;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -35,6 +36,44 @@ pub enum ComboManagerError {
     ValidationMessage(String),
     #[error("Storage error: {0}")]
     Storage(#[from] StorageError),
+}
+
+/// The fields of a combo that an update changes. `None` keeps the old value.
+#[derive(Debug, Clone, Default)]
+pub struct ComboChanges {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub keyword: Option<String>,
+    pub snippet: Option<String>,
+    pub group_id: Option<Uuid>,
+    pub matching_mode: Option<MatchingMode>,
+    pub case_sensitive: Option<bool>,
+    pub enabled: Option<bool>,
+}
+
+impl ComboChanges {
+    fn apply_to(self, combo: Combo) -> Combo {
+        Combo {
+            name: self.name.unwrap_or(combo.name),
+            description: self.description.unwrap_or(combo.description),
+            keyword: self.keyword.unwrap_or(combo.keyword),
+            snippet: self.snippet.unwrap_or(combo.snippet),
+            group_id: self.group_id.unwrap_or(combo.group_id),
+            matching_mode: self.matching_mode.unwrap_or(combo.matching_mode),
+            case_sensitive: self.case_sensitive.unwrap_or(combo.case_sensitive),
+            enabled: self.enabled.unwrap_or(combo.enabled),
+            ..combo
+        }
+    }
+}
+
+/// A combo that `ComboManager::set_combos_enabled` could not switch on.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedCombo {
+    pub id: Uuid,
+    pub keyword: String,
+    pub reason: String,
 }
 
 /// Manages the in-memory combo library and persists changes to disk.
@@ -134,75 +173,29 @@ impl ComboManager {
     }
 
     /// Creates a new combo and persists the library.
-    pub fn create_combo(
-        &mut self,
-        name: String,
-        keyword: String,
-        snippet: String,
-        group_id: Uuid,
-        matching_mode: MatchingMode,
-        case_sensitive: bool,
-    ) -> Result<Combo, ComboManagerError> {
-        let combo = ComboBuilder::new()
-            .name(name)
-            .keyword(keyword)
-            .snippet(snippet)
-            .group_id(group_id)
-            .matching_mode(matching_mode)
-            .case_sensitive(case_sensitive)
-            .build()?;
-
+    pub fn create_combo(&mut self, combo: ComboBuilder) -> Result<Combo, ComboManagerError> {
+        let combo = combo.build()?;
         self.change(|library| {
-            find_group(library, group_id)?;
+            find_group(library, combo.group_id)?;
             check_keyword_is_free(library, &combo, None)?;
             library.add_combo(combo.clone());
             Ok(combo)
         })
     }
 
-    /// Updates an existing combo. Only provided fields are changed.
-    #[allow(clippy::too_many_arguments)] // one optional argument per updatable field; callers rely on it
+    /// Updates an existing combo.
     pub fn update_combo(
         &mut self,
         id: Uuid,
-        name: Option<String>,
-        keyword: Option<String>,
-        snippet: Option<String>,
-        group_id: Option<Uuid>,
-        matching_mode: Option<MatchingMode>,
-        case_sensitive: Option<bool>,
-        enabled: Option<bool>,
+        changes: ComboChanges,
     ) -> Result<Combo, ComboManagerError> {
         self.change(|library| {
-            if let Some(gid) = group_id {
-                find_group(library, gid)?;
+            if let Some(group_id) = changes.group_id {
+                find_group(library, group_id)?;
             }
             let before = find_combo(library, id)?.clone();
-            let mut combo = Combo {
-                modified_at: Utc::now(),
-                ..before.clone()
-            };
-            if let Some(name) = name {
-                combo.name = name;
-            }
-            if let Some(keyword) = keyword {
-                combo.keyword = keyword;
-            }
-            if let Some(snippet) = snippet {
-                combo.snippet = snippet;
-            }
-            if let Some(gid) = group_id {
-                combo.group_id = gid;
-            }
-            if let Some(mode) = matching_mode {
-                combo.matching_mode = mode;
-            }
-            if let Some(cs) = case_sensitive {
-                combo.case_sensitive = cs;
-            }
-            if let Some(en) = enabled {
-                combo.enabled = en;
-            }
+            let mut combo = changes.apply_to(before.clone());
+            combo.modified_at = Utc::now();
             combo.normalize_and_validate()?;
             check_keyword_is_free(library, &combo, Some(&before))?;
 
@@ -278,6 +271,67 @@ impl ComboManager {
         })
     }
 
+    /// Switches combos on or off and saves the library once. Returns those that
+    /// stay switched off because they cannot expand or because their keyword is
+    /// used by another enabled combo, which can be an earlier one in `ids`.
+    pub fn set_combos_enabled(
+        &mut self,
+        ids: &[Uuid],
+        enabled: bool,
+    ) -> Result<Vec<RefusedCombo>, ComboManagerError> {
+        self.change(|library| {
+            let combos = &mut library.combos;
+            let mut positions = HashMap::new();
+            // Positions of the enabled combos. Keywords are in lower case, so that
+            // all candidates for `Combo::conflicts_with` are found together.
+            let mut enabled_by_keyword: HashMap<String, Vec<usize>> = HashMap::new();
+            for (i, combo) in combos.iter().enumerate() {
+                positions.insert(combo.id, i);
+                if combo.enabled {
+                    let keyword = combo.keyword.to_lowercase();
+                    enabled_by_keyword.entry(keyword).or_default().push(i);
+                }
+            }
+
+            let now = Utc::now();
+            let mut refused = Vec::new();
+            for id in ids {
+                let position = positions.get(id).copied();
+                let i = position.ok_or(ComboManagerError::ComboNotFound(*id))?;
+                if combos[i].enabled == enabled {
+                    continue;
+                }
+                let combo = Combo {
+                    enabled,
+                    modified_at: now,
+                    ..combos[i].clone()
+                };
+                if enabled {
+                    let keyword = combo.keyword.to_lowercase();
+                    let same_keyword = enabled_by_keyword.entry(keyword).or_default();
+                    let mut others = same_keyword.iter().map(|&i| &combos[i]);
+                    let reason = match combo.validate() {
+                        Err(e) => Some(e.to_string()),
+                        Ok(()) => others
+                            .find(|other| combo.conflicts_with(other))
+                            .map(|other| keyword_in_use(&combo, other)),
+                    };
+                    if let Some(reason) = reason {
+                        refused.push(RefusedCombo {
+                            id: combo.id,
+                            keyword: combo.keyword,
+                            reason,
+                        });
+                        continue;
+                    }
+                    same_keyword.push(i);
+                }
+                combos[i] = combo;
+            }
+            Ok(refused)
+        })
+    }
+
     // ── Group operations ────────────────────────────────────────────
 
     /// Returns all groups.
@@ -295,10 +349,12 @@ impl ComboManager {
         &mut self,
         name: String,
         description: String,
+        enabled: bool,
     ) -> Result<Group, ComboManagerError> {
         self.change(|library| {
             let name = check_group_name(library, &name, None)?;
-            let group = Group::with_description(name, description);
+            let mut group = Group::with_description(name, description);
+            group.enabled = enabled;
             library.add_group(group.clone());
             Ok(group)
         })
@@ -310,6 +366,7 @@ impl ComboManager {
         id: Uuid,
         name: Option<String>,
         description: Option<String>,
+        enabled: Option<bool>,
     ) -> Result<Group, ComboManagerError> {
         self.change(|library| {
             let mut group = find_group(library, id)?.clone();
@@ -323,6 +380,7 @@ impl ComboManager {
             if let Some(desc) = description {
                 group.description = desc;
             }
+            group.enabled = enabled.unwrap_or(group.enabled);
             group.modified_at = Utc::now();
 
             *find_group(library, id)? = group.clone();
@@ -364,6 +422,25 @@ impl ComboManager {
         })
     }
 
+    /// Puts the groups into the order of `ids`, which has to contain every group
+    /// once. The order is that of the groups in the library file.
+    pub fn reorder_groups(&mut self, ids: &[Uuid]) -> Result<(), ComboManagerError> {
+        self.change(|library| {
+            let groups = library.groups.drain(..).map(|g| (g.id, g));
+            let mut groups: HashMap<Uuid, Group> = groups.collect();
+            let ordered: Option<Vec<Group>> = ids.iter().map(|id| groups.remove(id)).collect();
+            match ordered {
+                Some(ordered) if groups.is_empty() => {
+                    library.groups = ordered;
+                    Ok(())
+                }
+                _ => Err(ComboManagerError::ValidationMessage(
+                    "The order does not contain every group exactly once".to_string(),
+                )),
+            }
+        })
+    }
+
     // ── Bulk operations ─────────────────────────────────────────────
 
     /// Merges parsed combos into the library and saves it once.
@@ -385,6 +462,7 @@ impl ComboManager {
         let mut library = self.library.clone();
         let now = Utc::now();
         let used_groups: HashSet<Uuid> = parsed.combos.iter().map(|c| c.group_id).collect();
+        let old_group_count = library.groups.len();
 
         let mut combos = Vec::with_capacity(parsed.combos.len());
         for mut combo in parsed.combos {
@@ -508,12 +586,20 @@ impl ComboManager {
             result.imported_count += 1;
         }
 
-        // Groups that were already empty in the file.
-        for group in parsed.groups {
-            if !used_groups.contains(&group.id) {
-                find_or_add_group(&mut library, &group);
+        // Add the groups that were already empty in the file, and put all new ones
+        // into the order of the file instead of that of their first use.
+        let mut positions: HashMap<Uuid, usize> = HashMap::new();
+        for (position, group) in parsed.groups.iter().enumerate() {
+            let id = if used_groups.contains(&group.id) {
+                group_ids.get(&group.id).copied().flatten()
+            } else {
+                find_or_add_group(&mut library, group)
+            };
+            if let Some(id) = id {
+                positions.entry(id).or_insert(position);
             }
         }
+        library.groups[old_group_count..].sort_by_key(|g| positions.get(&g.id).copied());
 
         self.save_and_use(library)?;
         Ok(result)
@@ -825,6 +911,16 @@ mod tests {
         ComboManager::with_library(library, storage)
     }
 
+    fn new_combo(
+        name: impl Into<String>,
+        keyword: impl Into<String>,
+        snippet: impl Into<String>,
+        group_id: Uuid,
+    ) -> ComboBuilder {
+        let combo = ComboBuilder::new().name(name).keyword(keyword);
+        combo.snippet(snippet).group_id(group_id)
+    }
+
     fn default_group_id(mgr: &ComboManager) -> Uuid {
         mgr.get_all_groups()[0].id
     }
@@ -837,8 +933,7 @@ mod tests {
         let path = dir.path().join("combos.json");
         let mut mgr = ComboManager::new(ComboStorage::new(path.clone())).unwrap();
         let group = mgr.default_group().id;
-        let (name, mode) = ("sig".to_string(), MatchingMode::Strict);
-        let combo = mgr.create_combo(name.clone(), name, "Bye".into(), group, mode, false);
+        let combo = mgr.create_combo(new_combo("sig", "sig", "Bye", group));
         (mgr, combo.unwrap().id, dir, path)
     }
 
@@ -869,7 +964,7 @@ mod tests {
     fn test_uses_are_saved_with_the_next_change() {
         let (mut mgr, id, _dir, path) = manager_with_file();
         mgr.record_use(id);
-        mgr.create_group("Work".into(), "".into()).unwrap();
+        mgr.create_group("Work".into(), "".into(), true).unwrap();
         assert_eq!(uses_on_disk(&path), 1);
         std::fs::remove_file(&path).unwrap();
         mgr.save_uses().unwrap();
@@ -913,7 +1008,7 @@ mod tests {
 
         std::fs::remove_dir(&path).unwrap();
         std::fs::write(&path, content).unwrap();
-        mgr.create_group("Work".into(), "".into()).unwrap();
+        mgr.create_group("Work".into(), "".into(), true).unwrap();
         assert_eq!(uses_on_disk(&path), 1);
     }
 
@@ -931,7 +1026,7 @@ mod tests {
         std::fs::write(&path, &content).unwrap();
         mgr.record_use(id);
         assert!(mgr.save_uses().is_err());
-        assert!(mgr.create_group("Work".into(), "".into()).is_err());
+        assert!(mgr.create_group("Work".into(), "".into(), true).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), content);
     }
 
@@ -940,7 +1035,7 @@ mod tests {
     fn test_uses_do_not_replace_what_another_program_wrote() {
         let (mut mgr, id, _dir, path) = manager_with_file();
         let mut other = ComboManager::new(ComboStorage::new(path.clone())).unwrap();
-        other.create_group("Work".into(), "".into()).unwrap();
+        other.create_group("Work".into(), "".into(), true).unwrap();
         let content = std::fs::read_to_string(&path).unwrap();
 
         mgr.record_use(id);
@@ -953,7 +1048,7 @@ mod tests {
         assert!(!path.exists());
 
         // The user's next change saves them.
-        mgr.create_group("Home".into(), "".into()).unwrap();
+        mgr.create_group("Home".into(), "".into(), true).unwrap();
         assert_eq!(uses_on_disk(&path), 1);
     }
 
@@ -993,14 +1088,7 @@ mod tests {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
         let combo = mgr
-            .create_combo(
-                "Sig".into(),
-                "sig".into(),
-                "Regards".into(),
-                gid,
-                MatchingMode::Strict,
-                false,
-            )
+            .create_combo(new_combo("Sig", "sig", "Regards", gid))
             .unwrap();
         assert_eq!(combo.keyword, "sig");
         assert_eq!(mgr.get_all_combos().len(), 1);
@@ -1011,14 +1099,7 @@ mod tests {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
         let combo = mgr
-            .create_combo(
-                "Sig".into(),
-                "sig".into(),
-                "Regards".into(),
-                gid,
-                MatchingMode::Strict,
-                false,
-            )
+            .create_combo(new_combo("Sig", "sig", "Regards", gid))
             .unwrap();
         let found = mgr.get_combo(combo.id);
         assert!(found.is_some());
@@ -1036,25 +1117,15 @@ mod tests {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
         let combo = mgr
-            .create_combo(
-                "Sig".into(),
-                "sig".into(),
-                "Regards".into(),
-                gid,
-                MatchingMode::Strict,
-                false,
-            )
+            .create_combo(new_combo("Sig", "sig", "Regards", gid))
             .unwrap();
         let updated = mgr
             .update_combo(
                 combo.id,
-                Some("Signature".into()),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
+                ComboChanges {
+                    name: Some("Signature".into()),
+                    ..Default::default()
+                },
             )
             .unwrap();
         assert_eq!(updated.name, "Signature");
@@ -1066,14 +1137,7 @@ mod tests {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
         let combo = mgr
-            .create_combo(
-                "Sig".into(),
-                "sig".into(),
-                "Regards".into(),
-                gid,
-                MatchingMode::Strict,
-                false,
-            )
+            .create_combo(new_combo("Sig", "sig", "Regards", gid))
             .unwrap();
         mgr.delete_combo(combo.id).unwrap();
         assert!(mgr.get_all_combos().is_empty());
@@ -1091,14 +1155,7 @@ mod tests {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
         let combo = mgr
-            .create_combo(
-                "Sig".into(),
-                "sig".into(),
-                "Regards".into(),
-                gid,
-                MatchingMode::Strict,
-                false,
-            )
+            .create_combo(new_combo("Sig", "sig", "Regards", gid))
             .unwrap();
         let dup = mgr.duplicate_combo(combo.id).unwrap();
         assert_ne!(dup.id, combo.id);
@@ -1111,16 +1168,9 @@ mod tests {
     fn test_move_combo_to_group() {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
-        let g2 = mgr.create_group("Other".into(), "".into()).unwrap();
+        let g2 = mgr.create_group("Other".into(), "".into(), true).unwrap();
         let combo = mgr
-            .create_combo(
-                "Sig".into(),
-                "sig".into(),
-                "Regards".into(),
-                gid,
-                MatchingMode::Strict,
-                false,
-            )
+            .create_combo(new_combo("Sig", "sig", "Regards", gid))
             .unwrap();
         mgr.move_combo_to_group(combo.id, g2.id).unwrap();
         assert_eq!(mgr.get_combo(combo.id).unwrap().group_id, g2.id);
@@ -1131,14 +1181,7 @@ mod tests {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
         let combo = mgr
-            .create_combo(
-                "Sig".into(),
-                "sig".into(),
-                "Regards".into(),
-                gid,
-                MatchingMode::Strict,
-                false,
-            )
+            .create_combo(new_combo("Sig", "sig", "Regards", gid))
             .unwrap();
         assert!(combo.enabled);
         let state = mgr.toggle_combo(combo.id).unwrap();
@@ -1150,7 +1193,7 @@ mod tests {
     #[test]
     fn test_create_group() {
         let mut mgr = make_manager();
-        let group = mgr.create_group("New".into(), "desc".into()).unwrap();
+        let group = mgr.create_group("New".into(), "desc".into(), true).unwrap();
         assert_eq!(group.name, "New");
         assert_eq!(mgr.get_all_groups().len(), 2);
     }
@@ -1159,7 +1202,9 @@ mod tests {
     fn test_update_group() {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
-        let updated = mgr.update_group(gid, Some("Renamed".into()), None).unwrap();
+        let updated = mgr
+            .update_group(gid, Some("Renamed".into()), None, None)
+            .unwrap();
         assert_eq!(updated.name, "Renamed");
     }
 
@@ -1167,16 +1212,9 @@ mod tests {
     fn test_delete_group_moves_combos_to_default() {
         let mut mgr = make_manager();
         let default_gid = default_group_id(&mgr);
-        let other = mgr.create_group("Other".into(), "".into()).unwrap();
+        let other = mgr.create_group("Other".into(), "".into(), true).unwrap();
         let combo = mgr
-            .create_combo(
-                "Sig".into(),
-                "sig".into(),
-                "Regards".into(),
-                other.id,
-                MatchingMode::Strict,
-                false,
-            )
+            .create_combo(new_combo("Sig", "sig", "Regards", other.id))
             .unwrap();
         mgr.delete_group(other.id).unwrap();
         // Combo should be moved to default group, not deleted
@@ -1196,15 +1234,8 @@ mod tests {
     fn test_toggle_group() {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
-        mgr.create_combo(
-            "Sig".into(),
-            "sig".into(),
-            "Regards".into(),
-            gid,
-            MatchingMode::Strict,
-            false,
-        )
-        .unwrap();
+        mgr.create_combo(new_combo("Sig", "sig", "Regards", gid))
+            .unwrap();
         let state = mgr.toggle_group(gid).unwrap();
         assert!(!state);
         assert!(!mgr.get_group(gid).unwrap().enabled);
@@ -1224,12 +1255,8 @@ mod tests {
         case_sensitive: bool,
     ) -> Result<Combo, ComboManagerError> {
         mgr.create_combo(
-            format!("Name of {keyword}"),
-            keyword.into(),
-            "text".into(),
-            group_id,
-            MatchingMode::Strict,
-            case_sensitive,
+            new_combo(format!("Name of {keyword}"), keyword, "text", group_id)
+                .case_sensitive(case_sensitive),
         )
     }
 
@@ -1241,7 +1268,13 @@ mod tests {
         enabled: Option<bool>,
     ) -> Result<Combo, ComboManagerError> {
         let (keyword, snippet) = (keyword.map(Into::into), snippet.map(Into::into));
-        mgr.update_combo(id, None, keyword, snippet, None, None, None, enabled)
+        let changes = ComboChanges {
+            keyword,
+            snippet,
+            enabled,
+            ..Default::default()
+        };
+        mgr.update_combo(id, changes)
     }
 
     fn active_keywords(mgr: &ComboManager) -> Vec<String> {
@@ -1280,7 +1313,7 @@ mod tests {
     #[test]
     fn test_combos_in_a_disabled_group_are_not_active() {
         let (_tmp, _path, mut mgr) = library_with_sig();
-        let work = mgr.create_group("Work".into(), "".into()).unwrap();
+        let work = mgr.create_group("Work".into(), "".into(), true).unwrap();
         mgr.toggle_group(work.id).unwrap();
 
         add(&mut mgr, "created", work.id);
@@ -1304,7 +1337,7 @@ mod tests {
     #[test]
     fn test_deleting_a_disabled_group_does_not_activate_its_combos() {
         let (_tmp, _path, mut mgr) = library_with_sig();
-        let work = mgr.create_group("Work".into(), "".into()).unwrap();
+        let work = mgr.create_group("Work".into(), "".into(), true).unwrap();
         add(&mut mgr, "work", work.id);
         mgr.toggle_group(work.id).unwrap();
 
@@ -1338,7 +1371,7 @@ mod tests {
     #[test]
     fn test_no_operation_changes_anything_when_saving_fails() {
         type Operation = fn(&mut ComboManager, Uuid, Uuid) -> Result<(), ComboManagerError>;
-        let operations: [(&str, Operation); 10] = [
+        let operations: [(&str, Operation); 12] = [
             ("create_combo", |m, _, g| {
                 try_add(m, "new", g, false).map(drop)
             }),
@@ -1350,13 +1383,19 @@ mod tests {
             ("move_combo_to_group", |m, c, g| m.move_combo_to_group(c, g)),
             ("toggle_combo", |m, c, _| m.toggle_combo(c).map(drop)),
             ("create_group", |m, _, _| {
-                m.create_group("New".into(), "".into()).map(drop)
+                m.create_group("New".into(), "".into(), true).map(drop)
             }),
             ("update_group", |m, _, g| {
-                m.update_group(g, Some("New".into()), None).map(drop)
+                m.update_group(g, Some("New".into()), None, None).map(drop)
             }),
             ("delete_group", |m, _, g| m.delete_group(g)),
             ("toggle_group", |m, _, g| m.toggle_group(g).map(drop)),
+            ("set_combos_enabled", |m, c, _| {
+                m.set_combos_enabled(&[c], false).map(drop)
+            }),
+            ("reorder_groups", |m, _, g| {
+                m.reorder_groups(&[g, m.default_group().id])
+            }),
         ];
         let tmp = tempdir().unwrap();
         let mut mgr = unsaveable_manager(&tmp);
@@ -1383,6 +1422,222 @@ mod tests {
         let updated = edit(&mut mgr, created.id, Some("\nphone "), None, None).unwrap();
         assert_eq!(updated.keyword, "phone");
         assert_eq!(mgr.get_combo(created.id).unwrap().keyword, "phone");
+    }
+
+    #[test]
+    fn test_update_changes_the_description_only_if_it_is_given() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let sig = mgr.get_all_combos()[0].id;
+        let changes = ComboChanges {
+            description: Some("My signature".into()),
+            ..Default::default()
+        };
+        let updated = mgr.update_combo(sig, changes).unwrap();
+        assert_eq!(updated.description, "My signature");
+
+        edit(&mut mgr, sig, Some("signature"), None, None).unwrap();
+        assert_eq!(mgr.get_combo(sig).unwrap().description, "My signature");
+        assert_eq!(state_on_disk(&path), state(&mgr));
+    }
+
+    // ── Switching several combos on or off ──────────────────────
+
+    #[test]
+    fn test_set_combos_enabled_sets_the_state_instead_of_toggling_it() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let gid = default_group_id(&mgr);
+        let off = add(&mut mgr, "off", gid);
+        let other = add(&mut mgr, "other", gid);
+        mgr.toggle_combo(off.id).unwrap();
+        let sig = mgr.get_all_combos()[0].clone();
+        let off = mgr.get_combo(off.id).unwrap();
+
+        assert_eq!(
+            mgr.set_combos_enabled(&[sig.id, off.id], false).unwrap(),
+            []
+        );
+        assert_eq!(active_keywords(&mgr), ["other"]);
+        // This one was switched off already, so it has not been modified.
+        assert_eq!(mgr.get_combo(off.id).unwrap(), off);
+
+        let all = [sig.id, off.id, other.id];
+        assert_eq!(mgr.set_combos_enabled(&all, true).unwrap(), []);
+        assert_eq!(active_keywords(&mgr), ["sig", "off", "other"]);
+        assert_eq!(mgr.get_combo(other.id).unwrap(), other);
+        assert_eq!(state_on_disk(&path), state(&mgr));
+    }
+
+    #[test]
+    fn test_combos_that_must_not_be_enabled_are_refused_and_the_others_are_not() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let gid = default_group_id(&mgr);
+        let sig = mgr.get_all_combos()[0].id;
+        // Both have the keyword of a combo that is enabled or that is enabled
+        // earlier in the same call.
+        let sig_copy = mgr.duplicate_combo(sig).unwrap().id;
+        let addr = add(&mut mgr, "addr", gid).id;
+        let addr_copy = mgr.duplicate_combo(addr).unwrap().id;
+        mgr.toggle_combo(addr).unwrap();
+        // Such a combo can come from a backup.
+        let empty = add(&mut mgr, "empty", gid).id;
+        mgr.toggle_combo(empty).unwrap();
+        let library = mgr.library_mut_for_testing();
+        find_combo(library, empty).unwrap().snippet = String::new();
+
+        let all = [sig, sig_copy, addr, addr_copy, empty];
+        let refused = mgr.set_combos_enabled(&all, true).unwrap();
+
+        let ids: Vec<Uuid> = refused.iter().map(|r| r.id).collect();
+        assert_eq!(ids, [sig_copy, addr_copy, empty]);
+        assert_eq!(refused[0].keyword, "sig");
+        assert_eq!(
+            refused[0].reason,
+            "Keyword 'sig' is already used by the combo 'Sig'"
+        );
+        assert_eq!(active_keywords(&mgr), ["sig", "addr"]);
+        assert_eq!(state_on_disk(&path), state(&mgr));
+    }
+
+    #[test]
+    fn test_set_combos_enabled_with_an_unknown_combo_changes_nothing() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let before = state(&mgr);
+        let unknown = Uuid::new_v4();
+        let result = mgr.set_combos_enabled(&[before.1[0].id, unknown], false);
+        assert!(
+            matches!(result, Err(ComboManagerError::ComboNotFound(id)) if id == unknown),
+            "{result:?}"
+        );
+        assert_eq!(state(&mgr), before);
+        assert_eq!(state_on_disk(&path), before);
+    }
+
+    #[test]
+    fn test_set_combos_enabled_without_combos_changes_nothing() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let before = state(&mgr);
+        for enabled in [true, false] {
+            assert_eq!(mgr.set_combos_enabled(&[], enabled).unwrap(), []);
+        }
+        assert_eq!(state(&mgr), before);
+        assert_eq!(state_on_disk(&path), before);
+    }
+
+    /// They get their own state, but do not expand until their group is enabled.
+    /// Until then they still occupy the keyword, or enabling the group could fail.
+    #[test]
+    fn test_set_combos_enabled_in_a_disabled_group() {
+        let (_tmp, _path, mut mgr) = library_with_sig();
+        let off = mgr.create_group("Off".into(), "".into(), false).unwrap().id;
+        let job = add(&mut mgr, "job", off).id;
+        let sig = mgr.get_all_combos()[0].id;
+        let sig_copy = mgr.duplicate_combo(sig).unwrap().id;
+        mgr.move_combo_to_group(sig_copy, off).unwrap();
+        mgr.set_combos_enabled(&[job], false).unwrap();
+
+        let refused = mgr.set_combos_enabled(&[job, sig_copy], true).unwrap();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].id, sig_copy);
+        assert!(mgr.get_combo(job).unwrap().enabled);
+        assert_eq!(active_keywords(&mgr), ["sig"]);
+        mgr.toggle_group(off).unwrap();
+        assert_eq!(active_keywords(&mgr), ["sig", "job"]);
+    }
+
+    // ── Groups ──────────────────────────────────────────────────
+
+    fn group_names(groups: &[Group]) -> Vec<&str> {
+        groups.iter().map(|g| g.name.as_str()).collect()
+    }
+
+    #[test]
+    fn test_reordered_groups_keep_their_order() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let default = default_group_id(&mgr);
+        let work = mgr.create_group("Work".into(), "".into(), true).unwrap();
+        let home = mgr.create_group("Home".into(), "".into(), true).unwrap();
+
+        mgr.reorder_groups(&[home.id, default, work.id]).unwrap();
+
+        let expected = ["Home", "Default", "Work"];
+        assert_eq!(group_names(&mgr.get_all_groups()), expected);
+        let restarted = ComboManager::new(ComboStorage::new(path)).unwrap();
+        assert_eq!(group_names(&restarted.get_all_groups()), expected);
+        // It is still the default group although it is not the first one.
+        assert_eq!(restarted.default_group().id, default);
+        assert_eq!(restarted.get_all_groups()[0], home);
+    }
+
+    /// The user can sort the groups, so an export for another computer and a
+    /// backup have to keep that.
+    #[test]
+    fn test_import_and_restore_keep_the_order_of_the_groups() {
+        let names = ["Zoo", "Empty", "Email", "Default", "Work"];
+        let groups: Vec<Group> = names.map(Group::new).into();
+        // The combos use the groups in another order, and one is not used.
+        let combos: Vec<Combo> = [("aa", 4), ("bb", 0), ("cc", 2), ("dd", 0), ("ee", 3)]
+            .map(|(keyword, group)| combo(keyword, "text", groups[group].id))
+            .into();
+        let parsed = ParsedImport {
+            combos: combos.clone(),
+            groups: groups.clone(),
+            skipped_count: 0,
+            errors: vec![],
+        };
+
+        let (_tmp, path, mut mgr) = library_with_sig();
+        mgr.create_group("Work".into(), "".into(), true).unwrap();
+        mgr.import(parsed, ConflictResolution::Skip).unwrap();
+        let expected = ["Default", "Work", "Zoo", "Empty", "Email"];
+        assert_eq!(group_names(&mgr.get_all_groups()), expected);
+        assert_eq!(state_on_disk(&path), state(&mgr));
+
+        mgr.replace_library(groups, combos).unwrap();
+        assert_eq!(group_names(&mgr.get_all_groups()), names);
+        assert_eq!(mgr.default_group().name, "Default");
+        assert_eq!(state_on_disk(&path), state(&mgr));
+    }
+
+    #[test]
+    fn test_reorder_needs_every_group_exactly_once() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let default = default_group_id(&mgr);
+        let work = mgr.create_group("Work".into(), "".into(), true).unwrap().id;
+        let before = state(&mgr);
+
+        for ids in [
+            vec![],
+            vec![work],
+            vec![work, work],
+            vec![work, default, work],
+            vec![work, Uuid::new_v4()],
+            vec![work, default, Uuid::new_v4()],
+        ] {
+            let result = mgr.reorder_groups(&ids);
+            assert!(
+                matches!(result, Err(ComboManagerError::ValidationMessage(_))),
+                "{ids:?}: {result:?}"
+            );
+            assert_eq!(state(&mgr), before, "{ids:?}");
+        }
+        assert_eq!(state_on_disk(&path), before);
+    }
+
+    #[test]
+    fn test_group_can_be_created_and_updated_switched_off() {
+        let (_tmp, path, mut mgr) = library_with_sig();
+        let off = mgr.create_group("Off".into(), "".into(), false).unwrap();
+        assert!(!off.enabled);
+        add(&mut mgr, "job", off.id);
+        assert_eq!(active_keywords(&mgr), ["sig"]);
+
+        let on = mgr.update_group(off.id, None, None, Some(true)).unwrap();
+        assert!(on.enabled);
+        assert_eq!(active_keywords(&mgr), ["sig", "job"]);
+
+        let changed = mgr.update_group(off.id, None, Some("new".into()), None);
+        assert!(changed.unwrap().enabled);
+        assert_eq!(state_on_disk(&path), state(&mgr));
     }
 
     // ── Duplicate keywords ──────────────────────────────────────
@@ -1474,18 +1729,18 @@ mod tests {
     #[test]
     fn test_group_name_rules() {
         let (_tmp, _path, mut mgr) = library_with_sig();
-        let work = mgr.create_group("  Work ".into(), "".into()).unwrap();
+        let work = mgr.create_group("  Work ".into(), "".into(), true).unwrap();
         assert_eq!(work.name, "Work");
-        let home = mgr.create_group("Home".into(), "".into()).unwrap();
+        let home = mgr.create_group("Home".into(), "".into(), true).unwrap();
 
         let too_long = "x".repeat(201);
         for name in ["", "  \t", "work", " WORK ", "default", too_long.as_str()] {
-            let create = mgr.create_group(name.into(), "".into());
+            let create = mgr.create_group(name.into(), "".into(), true);
             assert!(
                 matches!(create, Err(ComboManagerError::ValidationMessage(_))),
                 "{name:?}: {create:?}"
             );
-            let update = mgr.update_group(home.id, Some(name.into()), None);
+            let update = mgr.update_group(home.id, Some(name.into()), None, None);
             assert!(
                 matches!(update, Err(ComboManagerError::ValidationMessage(_))),
                 "{name:?}: {update:?}"
@@ -1494,9 +1749,9 @@ mod tests {
         assert_eq!(mgr.get_group(home.id).unwrap().name, "Home");
 
         // A group does not conflict with itself.
-        let renamed = mgr.update_group(work.id, Some("WORK ".into()), None);
+        let renamed = mgr.update_group(work.id, Some("WORK ".into()), None, None);
         assert_eq!(renamed.unwrap().name, "WORK");
-        assert!(mgr.create_group("x".repeat(200), "".into()).is_ok());
+        assert!(mgr.create_group("x".repeat(200), "".into(), true).is_ok());
     }
 
     #[test]
@@ -1508,7 +1763,7 @@ mod tests {
         }
         // The dialog always sends the name along with the description.
         let updated = mgr
-            .update_group(twins[1].id, Some("Work".into()), Some("new".into()))
+            .update_group(twins[1].id, Some("Work".into()), Some("new".into()), None)
             .unwrap();
         assert_eq!(updated.description, "new");
     }
@@ -1562,12 +1817,12 @@ mod tests {
     fn test_renamed_default_group_stays_the_default() {
         let (_tmp, path, mut mgr) = library_with_sig();
         let default_id = default_group_id(&mgr);
-        mgr.update_group(default_id, Some("General".into()), None)
+        mgr.update_group(default_id, Some("General".into()), None, None)
             .unwrap();
         let mut mgr = ComboManager::new(ComboStorage::new(path)).unwrap();
         assert_eq!(mgr.get_all_groups().len(), 1);
 
-        let work = mgr.create_group("Work".into(), "".into()).unwrap();
+        let work = mgr.create_group("Work".into(), "".into(), true).unwrap();
         let in_work = add(&mut mgr, "work", work.id);
         mgr.delete_group(work.id).unwrap();
 
@@ -1581,9 +1836,9 @@ mod tests {
     fn test_a_group_that_is_only_called_default_can_be_deleted() {
         let (_tmp, _path, mut mgr) = library_with_sig();
         let default_id = default_group_id(&mgr);
-        mgr.update_group(default_id, Some("General".into()), None)
+        mgr.update_group(default_id, Some("General".into()), None, None)
             .unwrap();
-        let other = mgr.create_group("Default".into(), "".into()).unwrap();
+        let other = mgr.create_group("Default".into(), "".into(), true).unwrap();
         assert!(!other.is_default);
         mgr.delete_group(other.id).unwrap();
         assert_eq!(mgr.get_all_groups().len(), 1);
@@ -1621,7 +1876,7 @@ mod tests {
     fn test_import_uses_the_renamed_default_group_for_default() {
         let (_tmp, _path, mut mgr) = library_with_sig();
         let default_id = default_group_id(&mgr);
-        mgr.update_group(default_id, Some("General".into()), None)
+        mgr.update_group(default_id, Some("General".into()), None, None)
             .unwrap();
         let file_default = Group::new("Default");
         let combos = vec![combo("aa", "1", file_default.id)];
@@ -1691,14 +1946,12 @@ mod tests {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
         for i in 0..10 {
-            mgr.create_combo(
+            mgr.create_combo(new_combo(
                 format!("Combo {}", i),
                 format!("kw{:02}", i),
                 format!("Snippet {}", i),
                 gid,
-                MatchingMode::Strict,
-                false,
-            )
+            ))
             .unwrap();
         }
         // Delete half
@@ -1724,15 +1977,8 @@ mod tests {
         let mut mgr = make_manager();
         let gid = default_group_id(&mgr);
         let before = mgr.memory_usage_estimate();
-        mgr.create_combo(
-            "Big".into(),
-            "big".into(),
-            "x".repeat(10000),
-            gid,
-            MatchingMode::Strict,
-            false,
-        )
-        .unwrap();
+        mgr.create_combo(new_combo("Big", "big", "x".repeat(10000), gid))
+            .unwrap();
         let after = mgr.memory_usage_estimate();
         assert!(after > before);
     }
@@ -1740,14 +1986,7 @@ mod tests {
     #[test]
     fn test_create_combo_invalid_group() {
         let mut mgr = make_manager();
-        let result = mgr.create_combo(
-            "Sig".into(),
-            "sig".into(),
-            "Regards".into(),
-            Uuid::new_v4(),
-            MatchingMode::Strict,
-            false,
-        );
+        let result = mgr.create_combo(new_combo("Sig", "sig", "Regards", Uuid::new_v4()));
         assert!(result.is_err());
     }
 
@@ -1759,15 +1998,8 @@ mod tests {
         let path = tmp.path().join("combos.json");
         let mut mgr = ComboManager::new(ComboStorage::new(path.clone())).unwrap();
         let gid = default_group_id(&mgr);
-        mgr.create_combo(
-            "Sig".into(),
-            "sig".into(),
-            "old".into(),
-            gid,
-            MatchingMode::Strict,
-            false,
-        )
-        .unwrap();
+        mgr.create_combo(new_combo("Sig", "sig", "old", gid))
+            .unwrap();
         (tmp, path, mgr)
     }
 
@@ -2063,7 +2295,9 @@ mod tests {
     #[test]
     fn test_import_maps_groups_by_name_and_creates_missing_ones() {
         let (_tmp, _path, mut mgr) = library_with_sig();
-        let existing = mgr.create_group("Email".into(), "mine".into()).unwrap();
+        let existing = mgr
+            .create_group("Email".into(), "mine".into(), true)
+            .unwrap();
         let file_email = Group::new("Email");
         let file_default = Group::new("Default");
         let file_new = Group::with_description("Work", "from file");

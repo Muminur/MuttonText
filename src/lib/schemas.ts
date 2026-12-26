@@ -63,6 +63,10 @@ export const comboLibrarySchema = z.object({
   combos: z.array(comboSchema),
 });
 
+/** The limits of the backend, see `PreferencesManager::validate` */
+export const BACKUP_INTERVAL_HOURS = { min: 1, max: 8760 };
+export const MAX_BACKUPS = { min: 1, max: 1000 };
+
 /**
  * Preferences schema
  */
@@ -79,10 +83,15 @@ export const preferencesSchema = z.object({
   pasteMethod: pasteMethodSchema,
   theme: themeSchema,
   backupEnabled: z.boolean(),
-  backupIntervalHours: z.number().int().min(0),
-  maxBackups: z.number().int().min(0),
+  backupIntervalHours: z
+    .number()
+    .int()
+    .min(BACKUP_INTERVAL_HOURS.min)
+    .max(BACKUP_INTERVAL_HOURS.max),
+  maxBackups: z.number().int().min(MAX_BACKUPS.min).max(MAX_BACKUPS.max),
   autoCheckUpdates: z.boolean(),
   excludedApps: z.array(z.string()),
+  skippedUpdateVersion: z.string().nullable(),
 });
 
 /** Arguments for `refine`: a maximum length in characters, not UTF-16 units. */
@@ -125,7 +134,7 @@ export const createComboSchema = z.object({
     .refine((val) => val.trim().length > 0, {
       message: "Snippet cannot be only whitespace",
     }),
-  groupId: z.guid(),
+  groupId: z.guid("Choose a group"),
   matchingMode: matchingModeSchema,
   caseSensitive: z.boolean(),
   enabled: z.boolean(),
@@ -153,6 +162,17 @@ export const createGroupSchema = z.object({
  * Update group schema (partial)
  */
 export const updateGroupSchema = createGroupSchema.partial();
+
+/**
+ * What the update check needs of GitHub's answer about a release
+ */
+export const gitHubReleaseSchema = z.object({
+  tag_name: z.string(),
+  body: z.string().nullish(),
+  published_at: z.string(),
+  html_url: z.string(),
+  assets: z.array(z.object({ name: z.string(), browser_download_url: z.string() })),
+});
 
 /**
  * Inferred TypeScript types from schemas

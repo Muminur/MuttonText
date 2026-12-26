@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::models::group::Group;
 
+use super::combo_commands::parse_uuids;
 use super::data_commands::change_library;
 use super::error::CommandError;
 use super::AppState;
@@ -33,8 +34,11 @@ pub fn create_group(
     app: AppHandle,
     name: String,
     description: String,
+    enabled: bool,
 ) -> Result<Group, CommandError> {
-    change_library(&app, |manager| manager.create_group(name, description))
+    change_library(&app, |manager| {
+        manager.create_group(name, description, enabled)
+    })
 }
 
 /// Updates an existing group. Only provided fields are changed.
@@ -44,10 +48,11 @@ pub fn update_group(
     id: String,
     name: Option<String>,
     description: Option<String>,
+    enabled: Option<bool>,
 ) -> Result<Group, CommandError> {
     let uuid = parse_uuid("id", &id)?;
     change_library(&app, |manager| {
-        manager.update_group(uuid, name, description)
+        manager.update_group(uuid, name, description, enabled)
     })
 }
 
@@ -64,6 +69,13 @@ pub fn delete_group(app: AppHandle, id: String) -> Result<(), CommandError> {
 pub fn toggle_group(app: AppHandle, id: String) -> Result<bool, CommandError> {
     let uuid = parse_uuid("id", &id)?;
     change_library(&app, |manager| manager.toggle_group(uuid))
+}
+
+/// Puts the groups into the order of `ids`, which has to contain all of them.
+#[tauri::command]
+pub fn reorder_groups(app: AppHandle, ids: Vec<String>) -> Result<(), CommandError> {
+    let ids = parse_uuids("ids", &ids)?;
+    change_library(&app, |manager| manager.reorder_groups(&ids))
 }
 
 #[cfg(test)]

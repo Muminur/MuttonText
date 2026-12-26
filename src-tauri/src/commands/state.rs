@@ -152,9 +152,10 @@ impl PreferencesState {
 mod tests {
     use super::super::test_app::TestApp;
     use super::*;
+    use crate::managers::combo_manager::ComboChanges;
     use crate::managers::engine_manager::EngineManager;
     use crate::managers::import_manager::{ConflictResolution, ParsedImport};
-    use crate::models::combo::Combo;
+    use crate::models::combo::{Combo, ComboBuilder};
     use crate::models::group::Group;
     use crate::models::preferences::{PasteMethod, Preferences};
 
@@ -174,8 +175,8 @@ mod tests {
     fn sample_app() -> (TestApp, Ids) {
         let t = TestApp::new();
         let ids = t.change(|m| {
-            let work = m.create_group("Work".into(), "".into())?.id;
-            let disabled = m.create_group("Disabled".into(), "".into())?.id;
+            let work = m.create_group("Work".into(), "".into(), true)?.id;
+            let disabled = m.create_group("Disabled".into(), "".into(), true)?.id;
             let default = m.default_group().id;
             let mut add = |keyword: &str, group| {
                 TestApp::create(m, keyword, keyword, group).map(|combo| combo.id)
@@ -206,7 +207,7 @@ mod tests {
     fn parsed(keyword: &str) -> ParsedImport {
         let combo = Combo {
             keyword: keyword.into(),
-            ..crate::models::combo::ComboBuilder::new()
+            ..ComboBuilder::new()
                 .keyword("aa")
                 .snippet("imported")
                 .build()
@@ -225,7 +226,7 @@ mod tests {
     #[test]
     fn test_every_change_to_the_library_reaches_the_engine() {
         type Operation = fn(&mut ComboManager, Ids) -> Result<(), ComboManagerError>;
-        let cases: [(&str, Operation, &[&str]); 17] = [
+        let cases: [(&str, Operation, &[&str]); 22] = [
             ("no change", |_, _| Ok(()), &["sig", "job"]),
             (
                 "create_combo",
@@ -236,17 +237,22 @@ mod tests {
                 "update_combo keyword",
                 |m, ids| {
                     let keyword = Some("new".into());
-                    m.update_combo(ids.sig, None, keyword, None, None, None, None, None)
-                        .map(drop)
+                    let changes = ComboChanges {
+                        keyword,
+                        ..Default::default()
+                    };
+                    m.update_combo(ids.sig, changes).map(drop)
                 },
                 &["job", "new"],
             ),
             (
                 "update_combo group",
                 |m, ids| {
-                    let group = Some(ids.disabled);
-                    m.update_combo(ids.sig, None, None, None, group, None, None, None)
-                        .map(drop)
+                    let changes = ComboChanges {
+                        group_id: Some(ids.disabled),
+                        ..Default::default()
+                    };
+                    m.update_combo(ids.sig, changes).map(drop)
                 },
                 &["job"],
             ),
@@ -293,12 +299,47 @@ mod tests {
             ),
             (
                 "create_group",
-                |m, _| m.create_group("New".into(), "".into()).map(drop),
+                |m, _| m.create_group("New".into(), "".into(), true).map(drop),
                 &["sig", "job"],
             ),
             (
                 "update_group",
-                |m, ids| m.update_group(ids.work, Some("New".into()), None).map(drop),
+                |m, ids| {
+                    m.update_group(ids.work, Some("New".into()), None, None)
+                        .map(drop)
+                },
+                &["sig", "job"],
+            ),
+            (
+                "update_group enabled",
+                |m, ids| m.update_group(ids.work, None, None, Some(false)).map(drop),
+                &["sig"],
+            ),
+            (
+                "create_combo disabled",
+                |m, ids| {
+                    let combo = ComboBuilder::new().keyword("new").snippet("text");
+                    m.create_combo(combo.group_id(ids.work).enabled(false))
+                        .map(drop)
+                },
+                &["sig", "job"],
+            ),
+            (
+                "set_combos_enabled on",
+                |m, ids| {
+                    m.set_combos_enabled(&[ids.sig, ids.off, ids.in_disabled], true)
+                        .map(drop)
+                },
+                &["sig", "off", "job"],
+            ),
+            (
+                "set_combos_enabled off",
+                |m, ids| m.set_combos_enabled(&[ids.sig, ids.off], false).map(drop),
+                &["job"],
+            ),
+            (
+                "reorder_groups",
+                |m, ids| m.reorder_groups(&[ids.work, ids.disabled, m.default_group().id]),
                 &["sig", "job"],
             ),
             (
@@ -374,6 +415,29 @@ mod tests {
 
         t.change_prefs(|m| m.reset_to_defaults()).unwrap();
         assert_eq!(expanding(&t), ["sig", "job"]);
+    }
+
+    /// The window sends all preferences back when the user saves the settings, but
+    /// it may have read them before a version was skipped.
+    #[test]
+    fn test_skipped_version_is_kept_until_a_reset() {
+        let (t, _) = sample_app();
+        t.change_prefs(|m| m.skip_update_version("9.9.9".into()))
+            .unwrap();
+        let settings = Preferences {
+            play_sound: true,
+            ..Default::default()
+        };
+        t.change_prefs(|m| m.update_settings(settings)).unwrap();
+        let expected = Preferences {
+            play_sound: true,
+            skipped_update_version: Some("9.9.9".into()),
+            ..Default::default()
+        };
+        assert_eq!(t.prefs_on_disk(), expected);
+
+        t.change_prefs(|m| m.reset_to_defaults()).unwrap();
+        assert_eq!(t.prefs_on_disk(), Preferences::default());
     }
 
     #[test]

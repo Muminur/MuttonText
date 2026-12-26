@@ -159,6 +159,16 @@ export interface Preferences {
 
   /** List of application names to exclude from expansion */
   excludedApps: string[];
+
+  /** The release that is not reported as an update. Only "skip" and a reset change it. */
+  skippedUpdateVersion: string | null;
+}
+
+/** A combo that could not be enabled together with others */
+export interface RefusedCombo {
+  id: string;
+  keyword: string;
+  reason: string;
 }
 
 /**
@@ -185,21 +195,6 @@ export type CreateGroupInput = Omit<Group, "id" | "isDefault" | "createdAt" | "m
  * Input for updating an existing group (all fields optional)
  */
 export type UpdateGroupInput = Partial<CreateGroupInput>;
-
-// ========================================
-// Tray Types
-// ========================================
-
-/** System tray state */
-export type TrayState = "active" | "paused" | "excludedApp";
-
-/** System tray menu item */
-export interface TrayMenuItem {
-  id: string;
-  label: string;
-  enabled: boolean;
-  checked?: boolean;
-}
 
 // ========================================
 // Backup Types
@@ -278,3 +273,6 @@ export interface VersionInfo {
   releaseNotes: string;
   publishedAt: string;
 }
+
+/** What to tell the user about the latest release; "skipped" is newer as well */
+export type UpdateStatus = "latest" | "available" | "skipped";

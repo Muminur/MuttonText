@@ -1,19 +1,33 @@
 // Combo Store - Zustand state management for combos
 // This store interfaces with Tauri IPC commands to manage combo data
 import { create } from "zustand";
-import type { Combo, CreateComboInput, UpdateComboInput } from "@/lib/types";
+import type { Combo, CreateComboInput, RefusedCombo, UpdateComboInput } from "@/lib/types";
 import * as api from "@/lib/tauri";
 import { getErrorMessage } from "@/lib/errors";
 
 interface SelectOptions {
   ctrl?: boolean;
   shift?: boolean;
+  /** The IDs in the order in which they are shown; `shift` needs them */
+  visibleIds?: string[];
 }
 
 /** Helper: derive selectedId from selectedIds */
 function deriveSelectedId(ids: Set<string>): string | null {
   const arr = Array.from(ids);
   return arr.length > 0 ? arr[0] : null;
+}
+
+/** How many combos a message names before it only counts them */
+const MAX_NAMED_COMBOS = 5;
+
+function describeRefused(refused: RefusedCombo[]): string {
+  const count = refused.length === 1 ? "1 combo" : `${refused.length} combos`;
+  const named = refused.slice(0, MAX_NAMED_COMBOS);
+  const reasons = named.map(({ keyword, reason }) => `${keyword} (${reason})`).join(", ");
+  const rest = refused.length - named.length;
+  const more = rest > 0 ? ` and ${rest} more` : "";
+  return `${count} could not be enabled: ${reasons}${more}.`;
 }
 
 interface ComboState {
@@ -27,10 +41,13 @@ interface ComboState {
   error: string | null;
   /** Why the last action on a combo failed; shown above the list */
   actionError: string | null;
+  /** What the user has typed into the search box */
+  searchQuery: string;
 
   // Actions
   loadCombos: () => Promise<void>;
   setActionError: (message: string | null) => void;
+  setSearchQuery: (query: string) => void;
   selectCombo: (id: string | null, options?: SelectOptions) => void;
   selectAll: (ids: string[]) => void;
   clearSelection: () => void;
@@ -40,6 +57,7 @@ interface ComboState {
   duplicateCombo: (id: string) => Promise<Combo>;
   moveComboToGroup: (comboId: string, groupId: string) => Promise<void>;
   toggleCombo: (id: string) => Promise<boolean>;
+  setCombosEnabled: (ids: string[], enabled: boolean) => Promise<void>;
   getSelectedCombo: () => Combo | undefined;
   getSelectedCombos: () => Combo[];
 }
@@ -52,6 +70,7 @@ export const useComboStore = create<ComboState>((set, get) => ({
   loading: false,
   error: null,
   actionError: null,
+  searchQuery: "",
 
   // Load all combos from backend
   loadCombos: async () => {
@@ -69,6 +88,10 @@ export const useComboStore = create<ComboState>((set, get) => ({
     set({ actionError: message });
   },
 
+  setSearchQuery: (query) => {
+    set({ searchQuery: query });
+  },
+
   // Select a combo by ID with multi-select support
   selectCombo: (id, options = {}) => {
     if (!id) {
@@ -76,23 +99,18 @@ export const useComboStore = create<ComboState>((set, get) => ({
       return;
     }
 
-    const { ctrl, shift } = options;
+    const { ctrl, shift, visibleIds = [] } = options;
     const state = get();
     const newSelectedIds = new Set(state.selectedIds);
 
-    if (shift && newSelectedIds.size > 0) {
-      const comboIds = state.combos.map((c) => c.id);
-      const lastSelectedId = Array.from(newSelectedIds)[newSelectedIds.size - 1];
-      const lastIndex = comboIds.indexOf(lastSelectedId);
-      const currentIndex = comboIds.indexOf(id);
+    const lastSelectedId = Array.from(newSelectedIds).pop();
+    const lastIndex = lastSelectedId ? visibleIds.indexOf(lastSelectedId) : -1;
+    const currentIndex = visibleIds.indexOf(id);
 
-      if (lastIndex !== -1 && currentIndex !== -1) {
-        const start = Math.min(lastIndex, currentIndex);
-        const end = Math.max(lastIndex, currentIndex);
-        for (let i = start; i <= end; i++) {
-          newSelectedIds.add(comboIds[i]);
-        }
-      }
+    if (shift && lastIndex !== -1 && currentIndex !== -1) {
+      const start = Math.min(lastIndex, currentIndex);
+      const end = Math.max(lastIndex, currentIndex);
+      visibleIds.slice(start, end + 1).forEach((visibleId) => newSelectedIds.add(visibleId));
     } else if (ctrl) {
       if (newSelectedIds.has(id)) {
         newSelectedIds.delete(id);
@@ -199,6 +217,25 @@ export const useComboStore = create<ComboState>((set, get) => ({
         ),
       }));
       return newEnabledState;
+    } catch (error) {
+      set({ actionError: getErrorMessage(error) });
+      throw error;
+    }
+  },
+
+  // Enable or disable several combos; some may have to stay disabled
+  setCombosEnabled: async (ids, enabled) => {
+    set({ actionError: null });
+    try {
+      const refused = await api.setCombosEnabled(ids, enabled);
+      const changedIds = new Set(ids);
+      refused.forEach(({ id }) => changedIds.delete(id));
+      set((state) => ({
+        combos: state.combos.map((combo) =>
+          changedIds.has(combo.id) ? { ...combo, enabled } : combo,
+        ),
+        actionError: refused.length > 0 ? describeRefused(refused) : null,
+      }));
     } catch (error) {
       set({ actionError: getErrorMessage(error) });
       throw error;

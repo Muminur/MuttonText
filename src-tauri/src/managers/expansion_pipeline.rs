@@ -135,10 +135,10 @@ impl ExpansionPipeline {
         })
     }
 
-    /// Plays a sound if the user wants one. Nothing calls this yet.
-    pub fn signal_expansion(&self) {
+    /// Calls `play` after an expansion if the user wants a sound.
+    pub fn signal_expansion(&self, play: &dyn Fn()) {
         if self.play_sound {
-            play_expansion_sound();
+            play();
         }
     }
 }
@@ -175,8 +175,8 @@ pub fn update_usage_stats(combo: &mut Combo) {
     combo.use_count = combo.use_count.saturating_add(1);
     combo.last_used = Some(Utc::now());
     tracing::debug!(
-        "Updated usage stats for combo '{}': use_count={}",
-        combo.keyword,
+        "Updated usage stats for combo {}: use_count={}",
+        combo.id,
         combo.use_count,
     );
 }
@@ -186,7 +186,7 @@ pub fn update_usage_stats(combo: &mut Combo) {
 /// Generates a brief beep (880Hz sine wave, ~50ms duration) using the rodio crate.
 /// The sound plays in a background thread and will not block the caller.
 /// If the "sound" feature is disabled or audio playback fails, this silently does nothing.
-fn play_expansion_sound() {
+pub(crate) fn play_expansion_sound() {
     #[cfg(feature = "sound")]
     {
         std::thread::spawn(|| {

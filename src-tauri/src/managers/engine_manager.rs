@@ -36,7 +36,7 @@ use thiserror::Error;
 use crate::managers::{
     active_app::ActiveApp,
     clipboard_manager::{ArboardProvider, ClipboardError, ClipboardManager, ClipboardProvider},
-    expansion_pipeline::{ExpansionPipeline, ExpansionResult},
+    expansion_pipeline::{play_expansion_sound, ExpansionPipeline, ExpansionResult},
     input_manager::{InputManager, Suppression},
     matching::MatchResult,
     substitution::{Keyboard, SubstitutionError, SystemKeyboard},
@@ -89,6 +89,8 @@ type CreateHook = Box<dyn Fn() -> Box<dyn KeyboardHook> + Send>;
 /// Opens the clipboard.
 type ConnectClipboard = Box<dyn Fn() -> Result<Box<dyn ClipboardProvider>, ClipboardError> + Send>;
 
+type PlaySound = Box<dyn Fn() + Send + Sync>;
+
 /// What the engine uses of the system. Tests use mocks instead.
 pub(crate) struct EngineParts {
     pub create_hook: CreateHook,
@@ -97,6 +99,8 @@ pub(crate) struct EngineParts {
     pub connect_clipboard: ConnectClipboard,
     /// Decides how the text is inserted.
     pub platform: Platform,
+    /// Plays the sound for an expansion. It must not block.
+    pub play_sound: PlaySound,
 }
 
 impl EngineParts {
@@ -107,6 +111,7 @@ impl EngineParts {
             focus_detector: create_system_focus_detector(),
             keyboard: Box::new(SystemKeyboard::default()),
             connect_clipboard: Box::new(|| Ok(Box::new(ArboardProvider::new()?))),
+            play_sound: Box::new(play_expansion_sound),
         }
     }
 
@@ -121,6 +126,7 @@ impl EngineParts {
             focus_detector: Box::new(crate::platform::mock::MockFocusDetector::new()),
             keyboard: Box::new(crate::managers::substitution::mock::MockKeyboard::default()),
             connect_clipboard: Box::new(|| Err(ClipboardError::AccessFailed("no display".into()))),
+            play_sound: Box::new(|| {}),
         }
     }
 }
@@ -232,6 +238,7 @@ struct Shared {
     inner: Mutex<EngineInner>,
     output: Mutex<Output>,
     active_app: ActiveApp,
+    play_sound: PlaySound,
     /// See `EngineManager::set_window_check`.
     is_window_focused: OnceLock<IsWindowFocused>,
 }
@@ -391,7 +398,10 @@ impl Expansion {
                 return None;
             }
             match self.replace() {
-                Ok(result) => Some(result),
+                Ok(result) => {
+                    self.pipeline.signal_expansion(&*self.shared.play_sound);
+                    Some(result)
+                }
                 Err(e @ SubstitutionError::Interrupted) => {
                     tracing::debug!("Nothing is replaced: {}", e);
                     None
@@ -431,8 +441,8 @@ impl Expansion {
             .pipeline
             .expand(matched, clipboard, self.paste, &mut keyboard)?;
         tracing::info!(
-            "Expanded combo: '{}' → {} chars",
-            result.keyword,
+            "Expanded combo {} → {} chars",
+            result.combo_id,
             result.text.len()
         );
         Ok(result)
@@ -510,6 +520,7 @@ impl EngineManager {
                 inner: Mutex::new(inner),
                 output: Mutex::new(output),
                 active_app: ActiveApp::new(parts.focus_detector),
+                play_sound: parts.play_sound,
                 is_window_focused: OnceLock::new(),
             }),
             on_combo_used: None,
@@ -728,6 +739,7 @@ mod tests {
     use crate::platform::mock::{MockFocusDetector, MockKeyboardHook};
     use rdev::EventType::{KeyPress, KeyRelease};
     use rdev::Key as RK;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{channel, Receiver};
     use std::time::Instant;
 
@@ -740,6 +752,19 @@ mod tests {
             assert!(started.elapsed() < TIMEOUT, "waited in vain: {what}");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Returns false if this thread has the lock already. The other threads of a test
+    /// take it now and then as well, but only for a moment.
+    fn can_lock(shared: &Shared) -> bool {
+        let started = Instant::now();
+        while shared.inner.try_lock().is_err() {
+            if started.elapsed() >= TIMEOUT {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        true
     }
 
     /// Runs `action` on another thread. Fails if it does not return in time.
@@ -802,6 +827,8 @@ mod tests {
         pressed: Arc<Mutex<Vec<Pressed>>>,
         /// The used combos and whether the engine was available at that moment.
         used: Receiver<(uuid::Uuid, bool)>,
+        /// How often the sound was played.
+        sounds: Arc<AtomicUsize>,
     }
 
     impl TestEngine {
@@ -855,18 +882,23 @@ mod tests {
             };
             let pressed = keyboard.pressed.clone();
             let connected = clipboard.clone();
+            let sounds = Arc::new(AtomicUsize::new(0));
+            let played = sounds.clone();
             let mut engine = EngineManager::with_parts(EngineParts {
                 platform,
                 focus_detector: detector.unwrap_or_else(|| Box::new(focus.clone())),
                 keyboard: Box::new(keyboard),
                 connect_clipboard: Box::new(move || Ok(Box::new(connected.clone()))),
+                play_sound: Box::new(move || {
+                    played.fetch_add(1, Ordering::SeqCst);
+                }),
                 ..EngineParts::mock(&hook)
             });
             let (sender, used) = channel();
             let shared = Arc::downgrade(&engine.shared);
             engine.on_combo_used(move |id| {
                 let shared = shared.upgrade().unwrap();
-                let is_available = shared.inner.try_lock().is_ok() && !shared.is_expanding();
+                let is_available = can_lock(&shared) && !shared.is_expanding();
                 let _ = sender.send((id, is_available));
             });
             engine.load_combos(combos).unwrap();
@@ -887,6 +919,7 @@ mod tests {
                 clipboard,
                 pressed,
                 used,
+                sounds,
             }
         }
 
@@ -1072,6 +1105,97 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_sound_is_played_for_an_expansion_if_the_user_wants_it() {
+        let test = TestEngine::new(&[combo("sig", "Bye")]);
+        let sounds = || test.sounds.load(Ordering::SeqCst);
+        assert_eq!(test.type_text("sig").len(), 2);
+        assert_eq!(sounds(), 0);
+
+        test.apply(Preferences {
+            play_sound: true,
+            ..Default::default()
+        });
+        test.type_text(" si");
+        assert_eq!(sounds(), 0);
+        test.type_text("g sig");
+        assert_eq!(sounds(), 2);
+    }
+
+    #[test]
+    fn test_no_sound_is_played_if_nothing_was_inserted() {
+        let error = || SubstitutionError::SimulationFailed("mock".into());
+        let test = TestEngine::with_keyboard(&[combo("sig", "Bye")], move |_| Err(error()));
+        test.apply(Preferences {
+            play_sound: true,
+            ..Default::default()
+        });
+        test.type_text("sig");
+        assert!(test.used.try_recv().is_err());
+        assert_eq!(test.sounds.load(Ordering::SeqCst), 0);
+    }
+
+    // ── Privacy ───────────────────────────────────────────────────
+
+    /// Collects what the whole test run logs, at every level.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Passwords are typed and copied as well, so nothing of this may be logged,
+    /// not even with RUST_LOG=trace. "zq7" is part of all texts of this test.
+    #[test]
+    fn test_what_the_user_types_inserts_or_copies_is_not_logged() {
+        let log = Log::default();
+        let writer = log.clone();
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .try_init()
+            .expect("only one test can collect the log");
+
+        let mut secret = combo(
+            "zq7word",
+            "zq7a #{clipboard} #{zq7b} #{envVar:ZQ7C} #{combo:zq7d} #{date:zq7e} #{cursor}",
+        );
+        secret.name = "zq7name".into();
+        let test = TestEngine::new(&[secret.clone()]);
+        test.clipboard.state().text = Some("zq7copied".into());
+        for paste_method in [PasteMethod::Clipboard, PasteMethod::SimulateKeystrokes] {
+            test.apply(Preferences {
+                paste_method,
+                ..Default::default()
+            });
+            let pressed = format!("{:?}", test.type_text("zq7typed zq7word"));
+            assert!(pressed.contains("zq7copied"), "{pressed}");
+        }
+        let failing = |_: &Pressed| Err(SubstitutionError::SimulationFailed("mock".into()));
+        TestEngine::with_keyboard(&[secret.clone()], failing).type_text("zq7word");
+        crate::managers::expansion_pipeline::update_usage_stats(&mut secret);
+
+        let log = String::from_utf8_lossy(&log.0.lock().unwrap()).to_lowercase();
+        for message in [
+            "expanded combo",
+            "substitution failed",
+            "is inserted as it is",
+        ] {
+            assert!(log.contains(message), "the log is incomplete: {message}");
+        }
+        let leaks: Vec<&str> = log.lines().filter(|line| line.contains("zq7")).collect();
+        assert_eq!(leaks, Vec::<&str>::new());
     }
 
     #[test]
@@ -1289,7 +1413,7 @@ mod tests {
         let (windows, shared) = (focused.clone(), test.engine.shared.clone());
         test.engine.set_window_check(move |label| {
             // This waits for the main thread, which may be waiting for the engine.
-            assert!(shared.inner.try_lock().is_ok());
+            assert!(can_lock(&shared));
             windows.lock().unwrap().contains(&label)
         });
         test.engine.set_own_window_focused("main", true);

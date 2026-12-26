@@ -3,7 +3,8 @@
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
-use crate::models::combo::{keyword_can_trigger, validate_keyword, Combo};
+use crate::managers::combo_manager::{ComboChanges, RefusedCombo};
+use crate::models::combo::{keyword_can_trigger, validate_keyword, Combo, ComboBuilder};
 use crate::models::matching::MatchingMode;
 
 use super::data_commands::change_library;
@@ -13,6 +14,14 @@ use super::AppState;
 /// Parses a UUID string, returning a `CommandError` on failure.
 fn parse_uuid(field: &str, value: &str) -> Result<Uuid, CommandError> {
     Uuid::parse_str(value).map_err(|_| CommandError::invalid_uuid(field, value))
+}
+
+/// Parses a list of UUID strings, see `parse_uuid`.
+pub(super) fn parse_uuids(field: &str, values: &[String]) -> Result<Vec<Uuid>, CommandError> {
+    values
+        .iter()
+        .map(|value| parse_uuid(field, value))
+        .collect()
 }
 
 /// Parses a matching mode string ("strict" or "loose").
@@ -66,12 +75,21 @@ pub fn create_combo(
     group_id: String,
     matching_mode: String,
     case_sensitive: bool,
+    description: String,
+    enabled: bool,
 ) -> Result<Combo, CommandError> {
     let gid = parse_uuid("group_id", &group_id)?;
     let mode = parse_matching_mode(&matching_mode)?;
-    change_library(&app, |manager| {
-        manager.create_combo(name, keyword, snippet, gid, mode, case_sensitive)
-    })
+    let combo = ComboBuilder::new()
+        .name(name)
+        .keyword(keyword)
+        .snippet(snippet)
+        .group_id(gid)
+        .matching_mode(mode)
+        .case_sensitive(case_sensitive)
+        .description(description)
+        .enabled(enabled);
+    change_library(&app, |manager| manager.create_combo(combo))
 }
 
 /// Updates an existing combo. Only provided fields are changed.
@@ -87,22 +105,20 @@ pub fn update_combo(
     matching_mode: Option<String>,
     case_sensitive: Option<bool>,
     enabled: Option<bool>,
+    description: Option<String>,
 ) -> Result<Combo, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let gid = group_id.map(|g| parse_uuid("group_id", &g)).transpose()?;
-    let mode = matching_mode.map(|m| parse_matching_mode(&m)).transpose()?;
-    change_library(&app, |manager| {
-        manager.update_combo(
-            uuid,
-            name,
-            keyword,
-            snippet,
-            gid,
-            mode,
-            case_sensitive,
-            enabled,
-        )
-    })
+    let changes = ComboChanges {
+        name,
+        description,
+        keyword,
+        snippet,
+        group_id: group_id.map(|g| parse_uuid("group_id", &g)).transpose()?,
+        matching_mode: matching_mode.map(|m| parse_matching_mode(&m)).transpose()?,
+        case_sensitive,
+        enabled,
+    };
+    change_library(&app, |manager| manager.update_combo(uuid, changes))
 }
 
 /// Deletes a combo by ID.
@@ -138,6 +154,18 @@ pub fn toggle_combo(app: AppHandle, id: String) -> Result<bool, CommandError> {
     change_library(&app, |manager| manager.toggle_combo(uuid))
 }
 
+/// Switches combos on or off. Returns those that could not be switched on, with
+/// the reason; the others are changed all the same.
+#[tauri::command]
+pub fn set_combos_enabled(
+    app: AppHandle,
+    ids: Vec<String>,
+    enabled: bool,
+) -> Result<Vec<RefusedCombo>, CommandError> {
+    let ids = parse_uuids("ids", &ids)?;
+    change_library(&app, |manager| manager.set_combos_enabled(&ids, enabled))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +197,32 @@ mod tests {
     fn test_parse_uuid_invalid() {
         let result = parse_uuid("id", "not-a-uuid");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_uuids_needs_every_id_to_be_valid() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let ids = parse_uuids("ids", &[b.to_string(), a.to_string()]);
+        assert_eq!(ids.unwrap(), [b, a]);
+        assert!(parse_uuids("ids", &[a.to_string(), "bad".to_string()]).is_err());
+    }
+
+    /// `RefusedCombo` in src/lib/types.ts.
+    #[test]
+    fn test_refused_combo_serialization_matches_the_frontend_type() {
+        let refused = RefusedCombo {
+            id: Uuid::nil(),
+            keyword: "sig".to_string(),
+            reason: "in use".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_value(&refused).unwrap(),
+            serde_json::json!({
+                "id": "00000000-0000-0000-0000-000000000000",
+                "keyword": "sig",
+                "reason": "in use",
+            })
+        );
     }
 
     #[test]
