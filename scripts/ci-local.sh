@@ -7,6 +7,10 @@
 # Workflow steps with no counterpart here only prepare or serve the hosted runner:
 # checkout, tool installation, caches and the coverage upload.
 #
+# The one exception is --e2e, which is off by default because it needs a downloaded
+# browser. It runs the test step of the job "Playwright (end-to-end)" in
+# .github/workflows/build-and-test.yml. Keep that in sync too.
+#
 # Has to run on bash 3.2 (macOS) and in Git Bash (Windows).
 
 set -euo pipefail
@@ -20,6 +24,8 @@ Runs the same checks as the GitHub "Checks" workflow, on this machine.
 Options:
   --frontend-only  Run only the frontend checks.
   --rust-only      Run only the Rust checks.
+  --e2e            Also run the Playwright end-to-end tests. They need a browser that
+                   "npx playwright install chromium" has to download once.
   --offline        Do not use the network: skip the dependency audit, and let npm and
                    cargo use only packages that are already downloaded.
   --no-install     Skip "npm ci" and use the existing node_modules.
@@ -36,6 +42,7 @@ die() {
 
 RUN_FRONTEND=1
 RUN_RUST=1
+RUN_E2E=0
 OFFLINE=0
 INSTALL=1
 
@@ -43,6 +50,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --frontend-only) RUN_RUST=0 ;;
     --rust-only) RUN_FRONTEND=0 ;;
+    --e2e) RUN_E2E=1 ;;
     --offline) OFFLINE=1 ;;
     --no-install) INSTALL=0 ;;
     -h | --help)
@@ -59,6 +67,9 @@ done
 
 if [ "$RUN_FRONTEND" -eq 0 ] && [ "$RUN_RUST" -eq 0 ]; then
   die "--frontend-only and --rust-only cannot be combined" 2
+fi
+if [ "$RUN_FRONTEND" -eq 0 ] && [ "$RUN_E2E" -eq 1 ]; then
+  die "--rust-only and --e2e cannot be combined" 2
 fi
 
 REPO_ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -134,6 +145,8 @@ print_summary() {
   fi
   if [ "$RUN_FRONTEND" -eq 0 ]; then
     printf 'WARNING: --rust-only: the frontend was NOT checked.\n'
+  elif [ "$RUN_E2E" -eq 0 ]; then
+    printf 'NOTE: the end-to-end tests, which GitHub also runs, are NOT part of this run (--e2e).\n'
   fi
   if [ "$RUST_COMPILED" -eq 1 ]; then
     printf 'Platforms: %s\n' "$NOT_COMPILED"
@@ -190,6 +203,14 @@ if [ "$RUN_RUST" -eq 1 ]; then
   fi
 fi
 
+# Called once node_modules is there and before the slow steps.
+require_browser() {
+  (cd "$REPO_ROOT" && node -e '
+    const { chromium } = require("@playwright/test");
+    process.exit(require("fs").existsSync(chromium.executablePath()) ? 0 : 1);
+  ') || die "--e2e needs the browser of Playwright. Install it with \"npx playwright install chromium\" (on Linux, \"npx playwright install --with-deps chromium\" also installs the system libraries), with the same PLAYWRIGHT_BROWSERS_PATH if you use one"
+}
+
 # ─── checks.yml, job "Frontend (lint, typecheck, test)" ───────────────────────
 
 if [ "$RUN_FRONTEND" -eq 1 ]; then
@@ -199,6 +220,9 @@ if [ "$RUN_FRONTEND" -eq 1 ]; then
     run_step "Frontend: npm ci" "$REPO_ROOT" npm ci --offline
   else
     run_step "Frontend: npm ci" "$REPO_ROOT" npm ci
+  fi
+  if [ "$RUN_E2E" -eq 1 ]; then
+    require_browser
   fi
   run_step "Frontend: npm run lint" "$REPO_ROOT" npm run lint
   run_step "Frontend: npm run format:check" "$REPO_ROOT" npm run format:check
@@ -210,6 +234,12 @@ if [ "$RUN_FRONTEND" -eq 1 ]; then
     run_step "Frontend: Audit production dependencies" "$REPO_ROOT" \
       npm audit --omit=dev --audit-level=high
   fi
+fi
+
+# ─── build-and-test.yml, job "Playwright (end-to-end)" ────────────────────────
+
+if [ "$RUN_E2E" -eq 1 ]; then
+  run_step "End-to-end: npm run test:e2e" "$REPO_ROOT" npm run test:e2e
 fi
 
 # ─── checks.yml, job "Rust (fmt, clippy, test)" ───────────────────────────────

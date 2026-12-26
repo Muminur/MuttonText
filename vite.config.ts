@@ -18,6 +18,7 @@ export default defineConfig(async () => ({
   // Vitest configuration
   test: {
     globals: true,
+    include: ["src/**/*.{test,spec}.{ts,tsx}"], // not the Playwright tests in e2e/
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
     css: true,
@@ -36,6 +37,9 @@ export default defineConfig(async () => ({
     },
   },
 
+  // Otherwise the HTML report of Playwright counts as a page of the app.
+  optimizeDeps: { entries: ["index.html"] },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors
@@ -53,8 +57,8 @@ export default defineConfig(async () => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 3. tell Vite to ignore watching `src-tauri` and what Playwright writes
+      ignored: ["**/src-tauri/**", "**/test-results/**", "**/playwright-report/**"],
     },
   },
 }));

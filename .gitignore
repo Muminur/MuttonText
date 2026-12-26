@@ -32,6 +32,7 @@ coverage/
 !docs/**/*.md
 !integrations/**/*.md
 !src-tauri/icons/*.png
+!docs/assets/screenshots/*.png
 
 # Playwright
 test-results/
