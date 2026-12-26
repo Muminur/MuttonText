@@ -69,7 +69,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({ isOpen, onClose }) =
       className="w-[400px]"
     >
       {/* Body */}
-      <div className="p-6">
+      <div className="min-h-0 overflow-y-auto p-6">
         {savedTo !== null ? (
           <div role="status" className="flex flex-col items-center py-4 text-center">
             <CheckCircleIcon size={32} className="text-green-600" />
@@ -120,7 +120,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({ isOpen, onClose }) =
             role="alert"
             className="mt-3 rounded border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 p-2"
           >
-            <p className="text-xs text-red-700 dark:text-red-400">{error}</p>
+            <p className="break-words text-xs text-red-700 dark:text-red-400">{error}</p>
           </div>
         )}
       </div>

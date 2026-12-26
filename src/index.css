@@ -20,4 +20,68 @@
     --color-text-secondary: #9ca3af;
     --color-border: #4b5563;
   }
+
+  /* For what the browser draws itself: scrollbars, checkboxes and lists of a select */
+  :root {
+    color-scheme: light;
+  }
+  :root.dark {
+    color-scheme: dark;
+  }
+}
+
+/*
+ * The columns of the combo list, the same ones for the header and the rows. How many are
+ * shown depends on the width of the list and not of the window, because the sidebar can
+ * be resized. The checkboxes, the name and the keyword are always there, and a menu for
+ * sorting as long as the header of "Last Used" is not. The widths leave enough room for
+ * the headers in a wide font, such as the default one of many Linux systems.
+ */
+@layer components {
+  .combo-list {
+    container: combo-list / inline-size;
+  }
+
+  .combo-columns {
+    display: grid;
+    align-items: center;
+    column-gap: 0.75rem;
+    grid-template-columns: 1.25rem minmax(0, 3fr) minmax(5.25rem, 2fr) 4rem;
+  }
+
+  .combo-column-snippet,
+  .combo-column-group,
+  .combo-column-last-used {
+    display: none;
+  }
+
+  @container combo-list (min-width: 32rem) {
+    .combo-columns {
+      grid-template-columns: 1.25rem minmax(0, 4fr) minmax(5.25rem, 3fr) minmax(0, 5fr) 4rem;
+    }
+    .combo-column-snippet {
+      display: block;
+    }
+  }
+
+  @container combo-list (min-width: 44rem) {
+    .combo-columns {
+      grid-template-columns: 1.25rem minmax(0, 4fr) minmax(0, 3fr) minmax(0, 5fr) 7rem 4rem;
+    }
+    .combo-column-group {
+      display: block;
+    }
+  }
+
+  @container combo-list (min-width: 54rem) {
+    .combo-columns {
+      grid-template-columns: 1.25rem minmax(0, 4fr) minmax(0, 3fr) minmax(0, 5fr) 7rem 6.5rem 4rem;
+    }
+    .combo-column-last-used {
+      display: block;
+    }
+    .combo-sort-menu {
+      display: none;
+    }
+  }
 }

@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { createDefaultPreferences } from "@/lib/utils";
+import capability from "../../../../src-tauri/capabilities/default.json";
 import { UpdatesTab } from "../UpdatesTab";
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn() }));
@@ -82,15 +83,14 @@ describe("UpdatesTab", () => {
     expect(screen.getByText("Version 9.9.9 is available")).toBeInTheDocument();
   });
 
+  // More of them are in tauri.test.ts.
   it.each([
     "http://github.com/Muminur/MuttonText",
-    "https://example.org/github.com",
-    "https://github.com.example.org/",
     "https://github.com@example.org/",
-    "https://github.com:8443/",
+    `${page}/../../../../other/repository`,
     "file:///C:/Windows/System32/calc.exe",
     "calc.exe",
-  ])("does not open %s, which is not on GitHub", async (url) => {
+  ])("does not open %s, which is not a release", async (url) => {
     const asset = (name: string) => ({ name, browser_download_url: url });
     const assets = [".exe", ".dmg", ".AppImage"].map(asset);
     answer = { ...release, html_url: url, assets };
@@ -101,6 +101,24 @@ describe("UpdatesTab", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent("could not be opened");
     }
     expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  // Tauri refuses every address that does not match, see `contract_tests.rs`.
+  it("opens the page and the file of a release, which the capability allows", async () => {
+    const folder = "https://github.com/Muminur/MuttonText/releases/";
+    const scopes = capability.permissions.flatMap((p) => (typeof p === "string" ? [] : p.allow));
+    expect(scopes).toEqual([{ url: `${folder}*` }]);
+
+    const file = `${folder}download/v9.9.9/MuttonText`;
+    const asset = (end: string) => ({ name: end, browser_download_url: `${file}${end}` });
+    answer = { ...release, assets: [".exe", ".dmg", ".AppImage"].map(asset) };
+    await check();
+    await screen.findByText("Version 9.9.9 is available");
+    await click("Download Update");
+    await click("View Release Notes");
+    const opened = vi.mocked(openUrl).mock.calls.map(([url]) => String(url));
+    expect(opened).toEqual([expect.stringContaining(file), page]);
+    expect(opened.every((url) => url.startsWith(folder))).toBe(true);
   });
 
   it("shortens long release notes and shows them as text", async () => {

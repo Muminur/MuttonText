@@ -36,7 +36,7 @@ export const ContentArea: React.FC<ContentAreaProps> = ({ children }) => {
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       {/* Toolbar */}
       <div className="flex items-center gap-2 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-2">
         {/* Search input */}

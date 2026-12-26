@@ -36,7 +36,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           <Dialog.Title className="text-lg font-semibold text-gray-900 dark:text-gray-100">
             {title}
           </Dialog.Title>
-          <Dialog.Description className="mt-2 break-words text-sm text-gray-600 dark:text-gray-400">
+          <Dialog.Description className="mt-2 max-h-[60vh] overflow-y-auto break-words text-sm text-gray-600 dark:text-gray-400">
             {description}
           </Dialog.Description>
           <div className="mt-4 flex justify-end gap-3">

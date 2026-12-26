@@ -97,7 +97,7 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
   const handleOpen = async (url: string) => {
     setError(null);
     try {
-      await api.openGitHubUrl(url);
+      await api.openReleaseUrl(url);
     } catch (error) {
       setError(`${url} could not be opened: ${getErrorMessage(error)}`);
     }
@@ -174,12 +174,12 @@ export const UpdatesTab: React.FC<UpdatesTabProps> = ({ preferences, onChange })
                 Version {updateAvailable.version} is available
               </p>
               {updateAvailable.releaseNotes && (
-                <p className="mt-1 text-xs text-blue-700 dark:text-blue-400 whitespace-pre-line line-clamp-4">
+                <p className="mt-1 text-xs text-blue-700 dark:text-blue-400 whitespace-pre-line break-words line-clamp-4">
                   {updateAvailable.releaseNotes}
                 </p>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => handleOpen(downloadUrl)}
                 className="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700"

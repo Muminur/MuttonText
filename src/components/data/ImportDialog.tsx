@@ -123,7 +123,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       className="w-[480px]"
     >
       {/* Body */}
-      <div className="p-6">
+      <div className="min-h-0 overflow-y-auto p-6">
         {stage === "select" && (
           <div className="space-y-4">
             <div
@@ -166,8 +166,10 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
         {stage === "preview" && preview && (
           <div className="space-y-4">
             <div className="flex items-center gap-2 rounded border dark:border-gray-600 bg-gray-50 dark:bg-gray-700 p-3">
-              <FileIcon size={16} className="text-gray-500 dark:text-gray-400" />
-              <span className="text-sm text-gray-700 dark:text-gray-300">{fileName}</span>
+              <FileIcon size={16} className="shrink-0 text-gray-500 dark:text-gray-400" />
+              <span className="min-w-0 break-words text-sm text-gray-700 dark:text-gray-300">
+                {fileName}
+              </span>
             </div>
             <div className="grid grid-cols-3 gap-3 text-center">
               <div className="rounded border dark:border-gray-600 p-2">
@@ -247,7 +249,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
             {result.errors.length > 0 && (
               <div className="max-h-32 overflow-y-auto rounded border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 p-2">
                 {result.errors.map((err, i) => (
-                  <p key={i} className="text-xs text-red-700 dark:text-red-400">
+                  <p key={i} className="break-words text-xs text-red-700 dark:text-red-400">
                     {err}
                   </p>
                 ))}
@@ -261,8 +263,8 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
             role="alert"
             className="mt-3 flex items-center gap-2 rounded border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 p-2"
           >
-            <AlertCircleIcon size={16} className="text-red-600 dark:text-red-400" />
-            <p className="text-xs text-red-700 dark:text-red-400">{error}</p>
+            <AlertCircleIcon size={16} className="shrink-0 text-red-600 dark:text-red-400" />
+            <p className="min-w-0 break-words text-xs text-red-700 dark:text-red-400">{error}</p>
           </div>
         )}
       </div>

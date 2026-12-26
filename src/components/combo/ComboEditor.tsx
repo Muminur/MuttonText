@@ -1,5 +1,6 @@
 // ComboEditor - Dialog for creating/editing combos
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -141,21 +142,17 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
 
   // Insert variable at cursor position in the snippet editor
   const insertVariable = (variable: string) => {
-    if (!snippetRef.current) return;
-
     const textarea = snippetRef.current;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const currentValue = watch("snippet");
-    const newValue = currentValue.substring(0, start) + variable + currentValue.substring(end);
-
-    change("snippet", newValue);
-
-    // Set cursor after inserted variable
-    setTimeout(() => {
-      textarea.focus();
-      textarea.setSelectionRange(start + variable.length, start + variable.length);
-    }, 0);
+    if (!textarea) return;
+    textarea.focus();
+    // This is deprecated, but nothing else can be undone like typing.
+    if (document.execCommand?.("insertText", false, variable)) return;
+    const { value, selectionStart, selectionEnd } = textarea;
+    const newValue = value.slice(0, selectionStart) + variable + value.slice(selectionEnd);
+    // The new text has to be in the field before the cursor can be put behind the variable.
+    flushSync(() => change("snippet", newValue));
+    const cursor = selectionStart + variable.length;
+    textarea.setSelectionRange(cursor, cursor);
   };
 
   if (!open) return null;
@@ -166,230 +163,236 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
         <Dialog.Content
           onCloseAutoFocus={returnFocus}
-          className="fixed z-50 top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-white dark:bg-gray-800 rounded-lg shadow-xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto"
+          className="fixed z-50 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col bg-white dark:bg-gray-800 rounded-lg shadow-xl w-[42rem] max-w-[95vw] max-h-[90vh]"
         >
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between px-6 pt-6">
             <Dialog.Title className="text-2xl font-bold text-gray-900 dark:text-gray-100">
               {combo ? "Edit Combo" : "Create Combo"}
             </Dialog.Title>
             <button
               onClick={handleCancel}
-              className="p-1 hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
+              className="p-1 text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
               aria-label="Close"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
-          <Dialog.Description className="text-gray-600 dark:text-gray-400 mb-4">
+          <Dialog.Description className="text-gray-600 dark:text-gray-400 px-6 pt-2 pb-4">
             {combo ? "Update the combo details below" : "Create a new text expansion combo"}
           </Dialog.Description>
 
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {/* Name */}
-            <div>
-              <label
-                htmlFor="name"
-                className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
-              >
-                Name
-              </label>
-              <input
-                id="name"
-                type="text"
-                {...register("name")}
-                {...messageProps("name")}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="e.g., Email Signature"
-              />
-              {errors.name && (
-                <p id="name-error" className="text-red-500 text-sm mt-1">
-                  {errors.name.message}
-                </p>
-              )}
-            </div>
-
-            {/* Description */}
-            <div>
-              <label
-                htmlFor="description"
-                className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
-              >
-                Description
-              </label>
-              <input
-                id="description"
-                type="text"
-                {...register("description")}
-                {...messageProps("description")}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="Optional description"
-              />
-              {errors.description && (
-                <p id="description-error" className="text-red-500 text-sm mt-1">
-                  {errors.description.message}
-                </p>
-              )}
-            </div>
-
-            {/* Keyword */}
-            <div>
-              <label
-                htmlFor="keyword"
-                className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
-              >
-                Keyword *
-              </label>
-              <input
-                id="keyword"
-                type="text"
-                {...register("keyword")}
-                {...messageProps("keyword")}
-                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                placeholder="e.g., sig (no spaces)"
-              />
-              {errors.keyword && (
-                <p id="keyword-error" className="text-red-500 text-sm mt-1">
-                  {errors.keyword.message}
-                </p>
-              )}
-              {!errors.keyword && keywordWarning && (
-                <p role="status" className="text-yellow-700 dark:text-yellow-400 text-sm mt-1">
-                  {keywordWarning}
-                </p>
-              )}
-            </div>
-
-            {/* Snippet */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
+          {/* Only the fields scroll: the title and the buttons are always there. */}
+          <form onSubmit={handleSubmit(onSubmit)} className="flex min-h-0 flex-col">
+            <div className="space-y-4 overflow-y-auto px-6 pt-1 pb-4">
+              {/* Name */}
+              <div>
                 <label
-                  htmlFor="snippet"
-                  className="block text-sm font-medium text-gray-900 dark:text-gray-100"
+                  htmlFor="name"
+                  className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
                 >
-                  Snippet *
+                  Name
                 </label>
-                <InsertVariableMenu onInsert={insertVariable} />
+                <input
+                  id="name"
+                  type="text"
+                  {...register("name")}
+                  {...messageProps("name")}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="e.g., Email Signature"
+                />
+                {errors.name && (
+                  <p id="name-error" className="text-red-500 text-sm mt-1">
+                    {errors.name.message}
+                  </p>
+                )}
               </div>
-              <SnippetEditor
-                id="snippet"
-                ref={snippetRef}
-                value={watch("snippet")}
-                onChange={(value) => change("snippet", value)}
-                placeholder="The text to expand..."
-                rows={6}
-                {...messageProps("snippet")}
-                className="w-full"
-              />
-              {errors.snippet && (
-                <p id="snippet-error" className="text-red-500 text-sm mt-1">
-                  {errors.snippet.message}
-                </p>
-              )}
-            </div>
 
-            {/* Group */}
-            <div>
-              <label
-                htmlFor="group"
-                className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
-              >
-                Group *
-              </label>
-              <Select.Root
-                value={watch("groupId")}
-                onValueChange={(value) => change("groupId", value)}
-              >
-                <Select.Trigger
-                  id="group"
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-between"
-                  aria-label="Group"
-                  {...messageProps("groupId")}
+              {/* Description */}
+              <div>
+                <label
+                  htmlFor="description"
+                  className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
                 >
-                  <Select.Value />
-                  <Select.Icon>
-                    <ChevronDown className="w-4 h-4" />
-                  </Select.Icon>
-                </Select.Trigger>
-                <Select.Portal>
-                  <Select.Content className="z-50 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg">
-                    <Select.Viewport className="p-1">
-                      {groups.map((group) => (
-                        <Select.Item
-                          key={group.id}
-                          value={group.id}
-                          className="px-3 py-2 outline-none data-[highlighted]:bg-gray-100 dark:data-[highlighted]:bg-gray-700 rounded cursor-pointer flex items-center justify-between dark:text-gray-100"
-                        >
-                          <Select.ItemText>{group.name}</Select.ItemText>
-                          <Select.ItemIndicator>
-                            <Check className="w-4 h-4" />
-                          </Select.ItemIndicator>
-                        </Select.Item>
-                      ))}
-                    </Select.Viewport>
-                  </Select.Content>
-                </Select.Portal>
-              </Select.Root>
-              {errors.groupId && (
-                <p id="groupId-error" className="text-red-500 text-sm mt-1">
-                  {errors.groupId.message}
-                </p>
-              )}
-            </div>
+                  Description
+                </label>
+                <input
+                  id="description"
+                  type="text"
+                  {...register("description")}
+                  {...messageProps("description")}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  placeholder="Optional description"
+                />
+                {errors.description && (
+                  <p id="description-error" className="text-red-500 text-sm mt-1">
+                    {errors.description.message}
+                  </p>
+                )}
+              </div>
 
-            {/* Matching Mode */}
-            <div role="radiogroup" aria-labelledby="matching-mode-label">
-              <span
-                id="matching-mode-label"
-                className="block text-sm font-medium mb-2 text-gray-900 dark:text-gray-100"
-              >
-                Matching Mode *
-              </span>
+              {/* Keyword */}
+              <div>
+                <label
+                  htmlFor="keyword"
+                  className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
+                >
+                  Keyword *
+                </label>
+                <input
+                  id="keyword"
+                  type="text"
+                  {...register("keyword")}
+                  {...messageProps("keyword")}
+                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                  placeholder="e.g., sig (no spaces)"
+                />
+                {errors.keyword && (
+                  <p id="keyword-error" className="text-red-500 text-sm mt-1">
+                    {errors.keyword.message}
+                  </p>
+                )}
+                {!errors.keyword && keywordWarning && (
+                  <p role="status" className="text-yellow-700 dark:text-yellow-400 text-sm mt-1">
+                    {keywordWarning}
+                  </p>
+                )}
+              </div>
+
+              {/* Snippet */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label
+                    htmlFor="snippet"
+                    className="block text-sm font-medium text-gray-900 dark:text-gray-100"
+                  >
+                    Snippet *
+                  </label>
+                  <InsertVariableMenu onInsert={insertVariable} />
+                </div>
+                <SnippetEditor
+                  id="snippet"
+                  ref={snippetRef}
+                  value={watch("snippet")}
+                  onChange={(value) => change("snippet", value)}
+                  placeholder="The text to expand..."
+                  rows={6}
+                  {...messageProps("snippet")}
+                  className="w-full"
+                />
+                {errors.snippet && (
+                  <p id="snippet-error" className="text-red-500 text-sm mt-1">
+                    {errors.snippet.message}
+                  </p>
+                )}
+              </div>
+
+              {/* Group */}
+              <div>
+                <label
+                  htmlFor="group"
+                  className="block text-sm font-medium mb-1 text-gray-900 dark:text-gray-100"
+                >
+                  Group *
+                </label>
+                <Select.Root
+                  value={watch("groupId")}
+                  onValueChange={(value) => change("groupId", value)}
+                >
+                  <Select.Trigger
+                    id="group"
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 flex items-center justify-between"
+                    aria-label="Group"
+                    {...messageProps("groupId")}
+                  >
+                    <Select.Value />
+                    <Select.Icon>
+                      <ChevronDown className="w-4 h-4" />
+                    </Select.Icon>
+                  </Select.Trigger>
+                  <Select.Portal>
+                    <Select.Content className="z-50 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg">
+                      <Select.Viewport className="p-1">
+                        {groups.map((group) => (
+                          <Select.Item
+                            key={group.id}
+                            value={group.id}
+                            className="px-3 py-2 outline-none data-[highlighted]:bg-gray-100 dark:data-[highlighted]:bg-gray-700 rounded cursor-pointer flex items-center justify-between dark:text-gray-100"
+                          >
+                            <Select.ItemText>{group.name}</Select.ItemText>
+                            <Select.ItemIndicator>
+                              <Check className="w-4 h-4" />
+                            </Select.ItemIndicator>
+                          </Select.Item>
+                        ))}
+                      </Select.Viewport>
+                    </Select.Content>
+                  </Select.Portal>
+                </Select.Root>
+                {errors.groupId && (
+                  <p id="groupId-error" className="text-red-500 text-sm mt-1">
+                    {errors.groupId.message}
+                  </p>
+                )}
+              </div>
+
+              {/* Matching Mode */}
+              <div role="radiogroup" aria-labelledby="matching-mode-label">
+                <span
+                  id="matching-mode-label"
+                  className="block text-sm font-medium mb-2 text-gray-900 dark:text-gray-100"
+                >
+                  Matching Mode *
+                </span>
+                <div className="space-y-2">
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      {...register("matchingMode")}
+                      value="strict"
+                      className="w-4 h-4"
+                    />
+                    <span className="text-sm text-gray-700 dark:text-gray-300">
+                      Strict (match after word boundary)
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      {...register("matchingMode")}
+                      value="loose"
+                      className="w-4 h-4"
+                    />
+                    <span className="text-sm text-gray-700 dark:text-gray-300">
+                      Loose (match anywhere)
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Options */}
               <div className="space-y-2">
                 <label className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    {...register("matchingMode")}
-                    value="strict"
-                    className="w-4 h-4"
-                  />
-                  <span className="text-sm text-gray-700 dark:text-gray-300">
-                    Strict (match after word boundary)
-                  </span>
+                  <input type="checkbox" {...register("caseSensitive")} className="w-4 h-4" />
+                  <span className="text-sm text-gray-700 dark:text-gray-300">Case Sensitive</span>
                 </label>
                 <label className="flex items-center gap-2">
-                  <input
-                    type="radio"
-                    {...register("matchingMode")}
-                    value="loose"
-                    className="w-4 h-4"
-                  />
-                  <span className="text-sm text-gray-700 dark:text-gray-300">
-                    Loose (match anywhere)
-                  </span>
+                  <input type="checkbox" {...register("enabled")} className="w-4 h-4" />
+                  <span className="text-sm text-gray-700 dark:text-gray-300">Enabled</span>
                 </label>
               </div>
-            </div>
-
-            {/* Options */}
-            <div className="space-y-2">
-              <label className="flex items-center gap-2">
-                <input type="checkbox" {...register("caseSensitive")} className="w-4 h-4" />
-                <span className="text-sm text-gray-700 dark:text-gray-300">Case Sensitive</span>
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" {...register("enabled")} className="w-4 h-4" />
-                <span className="text-sm text-gray-700 dark:text-gray-300">Enabled</span>
-              </label>
             </div>
 
             {saveError && (
-              <p role="alert" className="text-red-500 text-sm">
+              <p
+                role="alert"
+                className="max-h-24 overflow-y-auto break-words text-red-500 text-sm px-6 py-2"
+              >
                 {saveError}
               </p>
             )}
 
             {/* Actions */}
-            <div className="flex justify-end gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">
+            <div className="flex justify-end gap-2 px-6 py-4 border-t border-gray-200 dark:border-gray-700">
               <button
                 type="button"
                 onClick={handleCancel}

@@ -27,7 +27,7 @@ test.describe("screenshots", { tag: "@screenshots" }, () => {
     await comboRow(page, "Meeting notes").dblclick();
     const editor = page.getByRole("dialog", { name: "Edit Combo" });
     // Scrolled down, there is room for the menu below its button.
-    await editor.getByRole("button", { name: "Save" }).scrollIntoViewIfNeeded();
+    await editor.getByRole("checkbox", { name: "Enabled" }).scrollIntoViewIfNeeded();
     await editor.getByRole("button", { name: "Insert Variable" }).click();
     const menu = page.getByRole("menu", { name: "Insert Variable" });
     await expect(menu).toBeInViewport({ ratio: 1 });

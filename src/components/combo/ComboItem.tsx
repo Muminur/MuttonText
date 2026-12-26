@@ -9,7 +9,21 @@ import { MENU_CONTENT, MENU_ITEM, MENU_ITEM_DANGER, MENU_SEPARATOR } from "../co
 import type { RowProps } from "../../hooks/useRowFocus";
 import type { Combo } from "../../lib/types";
 
-export const COLUMNS = "40px 1fr 120px 1fr 120px 120px 80px";
+/**
+ * All columns of the list. The style sheet hides some of them if the list is narrow, so
+ * every cell says which one it belongs to.
+ */
+export const COLUMNS = {
+  select: { "aria-colindex": 1 },
+  name: { "aria-colindex": 2 },
+  keyword: { "aria-colindex": 3 },
+  snippet: { "aria-colindex": 4, className: "combo-column-snippet" },
+  group: { "aria-colindex": 5, className: "combo-column-group" },
+  lastUsed: { "aria-colindex": 6, className: "combo-column-last-used" },
+  enabled: { "aria-colindex": 7 },
+};
+
+const INACTIVE = "Inactive because its group is disabled";
 
 interface ComboItemProps {
   combo: Combo;
@@ -26,9 +40,9 @@ function formatLastUsed(lastUsed: string | null) {
   return lastUsed ? new Date(lastUsed).toLocaleDateString() : "Never";
 }
 
-/** Truncate snippet for display */
-function truncateSnippet(snippet: string, maxLength = 50) {
-  return snippet.length <= maxLength ? snippet : snippet.slice(0, maxLength) + "...";
+/** The beginning of a snippet; the style sheet cuts off what does not fit into the column. */
+function truncateSnippet(snippet: string, maxLength = 300) {
+  return snippet.length <= maxLength ? snippet : snippet.slice(0, maxLength) + "…";
 }
 
 const stopPropagation = (event: React.MouseEvent) => event.stopPropagation();
@@ -62,8 +76,16 @@ export function ComboItem({
   const duplicateCombo = useComboStore((state) => state.duplicateCombo);
   const toggleCombo = useComboStore((state) => state.toggleCombo);
   const group = useGroupStore((state) => state.groups.find((g) => g.id === combo.groupId));
+  const groupName = group?.name || "Unknown";
   const groupDisabled = group?.enabled === false;
   const rowId = `combo-row-${combo.id}`;
+  const snippet = truncateSnippet(combo.snippet);
+
+  /**
+   * For a text whose end may be cut off. The tooltip of the row is not shown there.
+   * Such a text also needs `dir="auto"`, or Arabic and Hebrew would lose the beginning.
+   */
+  const tooltip = (text: string) => (groupDisabled ? `${text}\n${INACTIVE}` : text);
 
   const handleToggleEnabled = () => startAction(toggleCombo(combo.id));
 
@@ -77,11 +99,10 @@ export function ComboItem({
         <div
           {...rowProps}
           id={rowId}
-          className={`grid items-center border-b border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer px-4 py-2 focus-visible:-outline-offset-2 ${
+          className={`combo-columns border-b border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer px-4 py-2 focus-visible:-outline-offset-2 ${
             isSelected ? "bg-blue-50 dark:bg-blue-900/30" : ""
           } ${groupDisabled ? "opacity-50" : ""}`}
-          title={groupDisabled ? "Inactive because its group is disabled" : undefined}
-          style={{ gridTemplateColumns: COLUMNS }}
+          title={groupDisabled ? INACTIVE : undefined}
           onClick={handleClick}
           onDoubleClick={onEdit}
           role="row"
@@ -90,6 +111,7 @@ export function ComboItem({
           aria-label={`${combo.name || "Unnamed"}, keyword: ${combo.keyword}`}
         >
           <div
+            {...COLUMNS.select}
             role="gridcell"
             className="flex items-center justify-center py-1"
             onClick={stopPropagation}
@@ -104,29 +126,48 @@ export function ComboItem({
               className="w-4 h-4 cursor-pointer"
             />
           </div>
-          <div role="gridcell" className="min-w-0 break-words py-1">
-            <div className="font-medium">{combo.name}</div>
-            {combo.description && <div className="text-sm text-gray-500">{combo.description}</div>}
+          <div {...COLUMNS.name} role="gridcell" className="py-1">
+            <div dir="auto" className="truncate text-left font-medium" title={tooltip(combo.name)}>
+              {combo.name}
+            </div>
+            {combo.description && (
+              <div
+                dir="auto"
+                className="truncate text-left text-sm text-gray-500 dark:text-gray-400"
+                title={tooltip(combo.description)}
+              >
+                {combo.description}
+              </div>
+            )}
           </div>
-          <div role="gridcell" className="min-w-0 break-words py-1">
-            <code className="px-2 py-1 bg-gray-100 dark:bg-gray-700 rounded text-sm font-mono">
+          <div {...COLUMNS.keyword} role="gridcell" className="flex">
+            <code
+              dir="auto"
+              className="truncate px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-sm font-mono"
+              title={tooltip(combo.keyword)}
+            >
               {combo.keyword}
             </code>
           </div>
-          <div
-            role="gridcell"
-            className="min-w-0 break-words text-sm text-gray-600 dark:text-gray-400 font-mono py-1"
-          >
-            {truncateSnippet(combo.snippet)}
+          <div {...COLUMNS.snippet} role="gridcell">
+            <div
+              dir="auto"
+              className="truncate text-left text-sm text-gray-600 dark:text-gray-400 font-mono"
+              title={tooltip(snippet)}
+            >
+              {snippet}
+            </div>
           </div>
-          <div role="gridcell" className="min-w-0 break-words text-sm py-1">
-            {group?.name || "Unknown"}
+          <div {...COLUMNS.group} role="gridcell">
+            <div dir="auto" className="truncate text-left text-sm" title={tooltip(groupName)}>
+              {groupName}
+            </div>
           </div>
-          <div role="gridcell" className="text-sm py-1">
+          <div {...COLUMNS.lastUsed} role="gridcell">
             <Tooltip.Provider>
               <Tooltip.Root>
                 <Tooltip.Trigger asChild>
-                  <span className="cursor-help">{formatLastUsed(combo.lastUsed)}</span>
+                  <span className="cursor-help text-sm">{formatLastUsed(combo.lastUsed)}</span>
                 </Tooltip.Trigger>
                 <Tooltip.Portal>
                   <Tooltip.Content
@@ -141,6 +182,7 @@ export function ComboItem({
             </Tooltip.Provider>
           </div>
           <div
+            {...COLUMNS.enabled}
             role="gridcell"
             className="text-center py-1"
             onClick={stopPropagation}

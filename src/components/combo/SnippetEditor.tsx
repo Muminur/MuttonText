@@ -39,7 +39,7 @@ function highlightVariables(text: string): React.ReactNode[] {
 
     // Add the highlighted variable
     nodes.push(
-      <span key={`var-${i}`} className="text-blue-600">
+      <span key={`var-${i}`} className="text-blue-600 dark:text-blue-400">
         {match[0]}
       </span>,
     );

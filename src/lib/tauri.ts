@@ -322,17 +322,24 @@ export async function skipUpdateVersion(version: string): Promise<void> {
 // Shell / URL Operations
 // ========================================
 
+/** The same folder as in the scope of the opener in `capabilities/default.json` */
+const RELEASES_URL = "https://github.com/Muminur/MuttonText/releases/";
+
 /**
- * Open a page of GitHub in the browser. The addresses of a release come from the
+ * Open the page or a file of a release in the browser. The addresses come from the
  * network, and the system would start a program for some other kinds of address.
+ *
+ * Tauri checks the address again, but only as text, so that `releases/../..` would be
+ * fine for it. `href` is what the browser makes of it: without "..", and with a user name
+ * or a port still in front of the path.
  */
-export async function openGitHubUrl(url: string): Promise<void> {
-  let origin: string | undefined;
+export async function openReleaseUrl(url: string): Promise<void> {
+  let address: string | undefined;
   try {
-    origin = new URL(url).origin;
+    address = new URL(url).href;
   } catch {
     // Not an address at all
   }
-  if (origin !== "https://github.com") throw new Error("it is not a page on GitHub");
-  return openUrl(url);
+  if (!address?.startsWith(RELEASES_URL)) throw new Error("it is not a release of MuttonText");
+  return openUrl(address);
 }

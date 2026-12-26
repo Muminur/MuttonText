@@ -73,5 +73,5 @@ body:
     id: log
     attributes:
       label: Log
-      description: Optional. On Linux, quit the app, run `muttontext` in a terminal and repeat the problem. The log contains your keywords, so remove anything private.
+      description: Optional. On Linux, quit the app, run `muttontext` in a terminal and repeat the problem. The log can contain file paths and the names of excluded applications, so remove anything private.
       render: text
