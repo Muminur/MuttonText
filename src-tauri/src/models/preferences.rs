@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use super::matching::MatchingMode;
@@ -36,8 +38,10 @@ pub enum Theme {
 }
 
 /// User-facing application preferences persisted as JSON.
+///
+/// Missing fields get their default, so files of older versions keep loading.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Preferences {
     pub enabled: bool,
     pub play_sound: bool,
@@ -78,6 +82,18 @@ impl Default for Preferences {
             excluded_apps: Vec::new(),
         }
     }
+}
+
+/// Trims the names, drops empty ones and duplicates that only differ in case.
+///
+/// An empty entry must never reach the matcher: names are matched by substring,
+/// and every application name contains the empty string.
+pub fn normalize_excluded_apps(apps: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    apps.into_iter()
+        .map(|app| app.trim().to_string())
+        .filter(|app| !app.is_empty() && seen.insert(app.to_lowercase()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -226,6 +242,56 @@ mod tests {
         let json = serde_json::to_string(&prefs).expect("serialize");
         let deserialized: Preferences = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(prefs, deserialized);
+    }
+
+    #[test]
+    fn test_every_preferences_field_may_be_missing() {
+        let all = serde_json::to_value(Preferences::default()).unwrap();
+        for field in all.as_object().unwrap().keys() {
+            let mut json = all.clone();
+            json.as_object_mut().unwrap().remove(field);
+            let loaded = serde_json::from_value::<Preferences>(json).map_err(|e| e.to_string());
+            assert_eq!(loaded, Ok(Preferences::default()), "without {field}");
+        }
+    }
+
+    #[test]
+    fn test_missing_field_does_not_reset_the_others() {
+        let json = r#"{ "enabled": false, "excludedApps": ["keepassxc"] }"#;
+        let loaded = serde_json::from_str::<Preferences>(json).map_err(|e| e.to_string());
+        let expected = Preferences {
+            enabled: false,
+            excluded_apps: vec!["keepassxc".into()],
+            ..Default::default()
+        };
+        assert_eq!(loaded, Ok(expected));
+    }
+
+    #[test]
+    fn test_unknown_preferences_field_is_ignored() {
+        let mut json = serde_json::to_value(Preferences::default()).unwrap();
+        json["fromTheFuture"] = serde_json::json!({ "nested": [1, 2] });
+        json["maxBackups"] = 42.into();
+        let loaded: Preferences = serde_json::from_value(json).unwrap();
+        assert_eq!(loaded.max_backups, 42);
+    }
+
+    #[test]
+    fn test_normalize_excluded_apps() {
+        let apps = [
+            "",
+            "  ",
+            " KeePassXC ",
+            "keepassxc",
+            "code",
+            "\t",
+            "Code",
+            "gedit",
+        ];
+        assert_eq!(
+            normalize_excluded_apps(apps.map(String::from).to_vec()),
+            ["KeePassXC", "code", "gedit"]
+        );
     }
 
     #[test]

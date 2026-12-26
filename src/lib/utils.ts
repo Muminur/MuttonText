@@ -43,6 +43,7 @@ export function isGroup(obj: unknown): obj is Group {
     typeof g.name === "string" &&
     typeof g.description === "string" &&
     typeof g.enabled === "boolean" &&
+    typeof g.isDefault === "boolean" &&
     typeof g.createdAt === "string" &&
     typeof g.modifiedAt === "string"
   );

@@ -1,9 +1,17 @@
 # Shared quality gates. Called by build-and-test.yml (CI) and by release.yml,
 # so a release can never skip a gate that pull requests have to pass.
+#
+# KEEP IN SYNC with scripts/ci-local.sh, the offline CI: it runs the steps of the
+# frontend and rust jobs below, by the same names. Change both files together.
 name: Checks
 
 on:
   workflow_call:
+    inputs:
+      macos:
+        description: Also gate on the macOS compile-and-test job.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -104,34 +112,7 @@ jobs:
         env:
           RUST_TEST_THREADS: "1"
 
-  # The only place macOS-only code is compiled and tested before a release.
   rust-macos:
     name: Rust check (macOS)
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-          components: clippy
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: src-tauri
-
-      - name: Create placeholder frontend dist
-        run: |
-          mkdir -p dist
-          echo '<!doctype html><title>MuttonText</title>' > dist/index.html
-
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
-        working-directory: src-tauri
-
-      - name: Test
-        run: cargo test --lib
-        working-directory: src-tauri
+    if: inputs.macos
+    uses: ./.github/workflows/macos-check.yml

@@ -26,8 +26,15 @@ interface PreferencesDialogProps {
 }
 
 export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, onClose }) => {
-  const { preferences, loading, loadPreferences, updatePreferences, resetPreferences } =
-    usePreferencesStore();
+  const {
+    preferences,
+    loading,
+    loadError,
+    error,
+    loadPreferences,
+    updatePreferences,
+    resetPreferences,
+  } = usePreferencesStore();
 
   const [activeTab, setActiveTab] = useState<TabId>("behavior");
   const [draft, setDraft] = useState<Preferences | null>(null);
@@ -83,6 +90,8 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
   const handleReset = async () => {
     try {
       await resetPreferences();
+      // The defaults are saved already; Cancel must not bring the old theme back
+      savedThemeRef.current = usePreferencesStore.getState().preferences?.theme;
     } catch {
       // error is set in store
     }
@@ -170,17 +179,34 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
           >
             {loading ? (
               <p className="text-sm text-gray-500">Loading preferences...</p>
+            ) : loadError ? (
+              <div role="alert" className="space-y-3 text-sm">
+                <p className="text-red-500">The preferences could not be loaded: {loadError}</p>
+                <button
+                  onClick={loadPreferences}
+                  className="rounded border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
+                >
+                  Try again
+                </button>
+              </div>
             ) : (
               renderTab()
             )}
           </div>
         </div>
 
-        {/* Footer */}
+        {error && (
+          <p role="alert" className="px-6 py-2 text-sm text-red-500">
+            {error}
+          </p>
+        )}
+
+        {/* Footer. Without the stored preferences, saving would overwrite them unseen. */}
         <div className="flex items-center justify-between border-t border-gray-200 dark:border-gray-700 px-6 py-3">
           <button
             onClick={handleReset}
-            className="rounded border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700"
+            disabled={loading || loadError !== null}
+            className="rounded border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50"
           >
             Reset to Defaults
           </button>
@@ -193,7 +219,7 @@ export const PreferencesDialog: React.FC<PreferencesDialogProps> = ({ isOpen, on
             </button>
             <button
               onClick={handleSave}
-              disabled={saving}
+              disabled={saving || loading || loadError !== null || !draft}
               className="rounded bg-blue-600 px-4 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
             >
               {saving ? "Saving..." : "Save"}

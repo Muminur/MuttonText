@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createComboSchema } from "../schemas";
+import { createComboSchema, createGroupSchema } from "../schemas";
 
 const validCombo = {
   name: "Signature",
@@ -31,6 +31,43 @@ describe("createComboSchema", () => {
     expect(errorsFor({ keyword: "my sig" })).toEqual(["keyword: Keyword cannot contain spaces"]);
   });
 
+  // The same rules as `validate_keyword` in src-tauri/src/models/combo.rs.
+  it("trims the keyword", () => {
+    expect(createComboSchema.parse({ ...validCombo, keyword: " sig\t" }).keyword).toBe("sig");
+    expect(errorsFor({ keyword: " s " })).toEqual([
+      "keyword: Keyword must be at least 2 characters",
+    ]);
+  });
+
+  it.each(["a\tb", "a\nb", "a\u00a0b", "a\u3000b"])("rejects whitespace in %j", (keyword) => {
+    expect(errorsFor({ keyword })).toEqual(["keyword: Keyword cannot contain spaces"]);
+  });
+
+  it("rejects control characters", () => {
+    expect(errorsFor({ keyword: "a\u0007b" })).toEqual([
+      "keyword: Keyword cannot contain control characters",
+    ]);
+  });
+
+  it("counts characters like the backend", () => {
+    expect(errorsFor({ keyword: "😀" })).toEqual([
+      "keyword: Keyword must be at least 2 characters",
+    ]);
+    expect(errorsFor({ keyword: "😀".repeat(128) })).toEqual([]);
+  });
+
+  it.each([
+    ["keyword", "Keyword", 128],
+    ["name", "Name", 500],
+    ["description", "Description", 10_000],
+    ["snippet", "Snippet", 1_000_000],
+  ] as const)("limits the length of the %s", (field, label, max) => {
+    expect(errorsFor({ [field]: "x".repeat(max) })).toEqual([]);
+    expect(errorsFor({ [field]: "x".repeat(max + 1) })).toEqual([
+      `${field}: ${label} must be at most ${max} characters`,
+    ]);
+  });
+
   it("rejects an empty snippet", () => {
     expect(errorsFor({ snippet: "" })).toContain("snippet: Snippet cannot be empty");
   });
@@ -50,5 +87,17 @@ describe("createComboSchema", () => {
 
   it("rejects a group id that is not a UUID", () => {
     expect(errorsFor({ groupId: "not-a-uuid" })).toHaveLength(1);
+  });
+});
+
+describe("createGroupSchema", () => {
+  const parse = (name: string) =>
+    createGroupSchema.safeParse({ name, description: "", enabled: true });
+
+  it("trims the name and limits its length", () => {
+    expect(parse(" Work ").data?.name).toBe("Work");
+    expect(parse("   ").success).toBe(false);
+    expect(parse("x".repeat(200)).success).toBe(true);
+    expect(parse("x".repeat(201)).success).toBe(false);
   });
 });

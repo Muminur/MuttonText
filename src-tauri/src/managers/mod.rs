@@ -5,6 +5,7 @@ pub mod combo_storage;
 pub mod file_watcher;
 pub mod preferences_storage;
 pub mod storage;
+pub mod versioned_file;
 
 // Re-export commonly used types for convenience
 pub use combo_manager::{ComboManager, ComboManagerError};

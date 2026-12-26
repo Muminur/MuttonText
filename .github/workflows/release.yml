@@ -20,6 +20,8 @@ jobs:
   checks:
     name: Release gates
     uses: ./.github/workflows/checks.yml
+    with:
+      macos: true
 
   # ─── Calculate version (no git push back to main) ───────────────────────────
   version:

@@ -1,0 +1,84 @@
+{
+  "combos": [
+    {
+      "caseSensitive": false,
+      "createdAt": "2026-01-05T09:00:00.123456789Z",
+      "description": "",
+      "enabled": true,
+      "groupId": "0b6f7f0e-5a3c-4d7e-9a53-0c6b7a1f2d10",
+      "id": "5d0c8a3e-1f4b-4c69-8d2a-6e7f80912a01",
+      "keyword": "sig",
+      "lastUsed": null,
+      "matchingMode": "strict",
+      "modifiedAt": "2026-01-05T09:00:00.123456789Z",
+      "name": "Signature",
+      "snippet": "Best regards,\nJohn",
+      "useCount": 0
+    },
+    {
+      "caseSensitive": false,
+      "createdAt": "2026-01-05T09:01:00Z",
+      "description": "Switched off by hand",
+      "enabled": false,
+      "groupId": "0b6f7f0e-5a3c-4d7e-9a53-0c6b7a1f2d10",
+      "id": "5d0c8a3e-1f4b-4c69-8d2a-6e7f80912a02",
+      "keyword": ";addr",
+      "lastUsed": null,
+      "matchingMode": "loose",
+      "modifiedAt": "2026-01-05T09:01:00Z",
+      "name": "Address",
+      "snippet": "1 Main Street",
+      "useCount": 0
+    },
+    {
+      "caseSensitive": true,
+      "createdAt": "2026-01-05T09:02:00Z",
+      "description": "",
+      "enabled": false,
+      "groupId": "0b6f7f0e-5a3c-4d7e-9a53-0c6b7a1f2d11",
+      "id": "5d0c8a3e-1f4b-4c69-8d2a-6e7f80912a03",
+      "keyword": "mtg",
+      "lastUsed": null,
+      "matchingMode": "strict",
+      "modifiedAt": "2026-02-01T10:00:00Z",
+      "name": "Meeting",
+      "snippet": "Meeting notes",
+      "useCount": 0
+    },
+    {
+      "caseSensitive": false,
+      "createdAt": "2026-01-05T09:03:00Z",
+      "description": "",
+      "enabled": false,
+      "groupId": "0b6f7f0e-5a3c-4d7e-9a53-0c6b7a1f2d11",
+      "id": "5d0c8a3e-1f4b-4c69-8d2a-6e7f80912a04",
+      "keyword": "agenda",
+      "lastUsed": null,
+      "matchingMode": "strict",
+      "modifiedAt": "2026-02-01T10:00:00Z",
+      "name": "Agenda",
+      "snippet": "Agenda:",
+      "useCount": 0
+    }
+  ],
+  "groups": [
+    {
+      "createdAt": "2026-01-05T08:59:00Z",
+      "description": "",
+      "enabled": true,
+      "id": "0b6f7f0e-5a3c-4d7e-9a53-0c6b7a1f2d10",
+      "modifiedAt": "2026-01-05T08:59:00Z",
+      "name": "Default"
+    },
+    {
+      "createdAt": "2026-01-05T08:59:30Z",
+      "description": "Office",
+      "enabled": false,
+      "id": "0b6f7f0e-5a3c-4d7e-9a53-0c6b7a1f2d11",
+      "modifiedAt": "2026-02-01T10:00:00Z",
+      "name": "Work"
+    }
+  ],
+  "schemaVersion": 1,
+  "version": "1.0"
+}

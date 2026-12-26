@@ -9,9 +9,14 @@ use super::group::Group;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ComboLibrary {
+    #[serde(default = "default_version")]
     pub version: String,
     pub groups: Vec<Group>,
     pub combos: Vec<Combo>,
+}
+
+fn default_version() -> String {
+    "1.0".to_string()
 }
 
 impl ComboLibrary {

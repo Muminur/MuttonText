@@ -1,40 +1,14 @@
 //! Tauri IPC commands for combo CRUD operations.
 
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
-use crate::models::combo::Combo;
+use crate::models::combo::{keyword_can_trigger, validate_keyword, Combo};
 use crate::models::matching::MatchingMode;
 
-use super::engine_commands::EngineState;
+use super::data_commands::change_library;
 use super::error::CommandError;
 use super::AppState;
-
-/// Helper to reload combos into the expansion engine after changes.
-fn reload_engine_combos(
-    combo_state: &State<AppState>,
-    engine_state: &State<EngineState>,
-) -> Result<(), CommandError> {
-    let manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-
-    let combos = manager.get_all_combos();
-    drop(manager); // Release lock
-
-    let engine = engine_state.engine.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire engine lock".to_string(),
-    })?;
-
-    engine.load_combos(&combos).map_err(|e| CommandError {
-        code: "ENGINE_ERROR".to_string(),
-        message: format!("Failed to reload combos into engine: {}", e),
-    })?;
-
-    Ok(())
-}
 
 /// Parses a UUID string, returning a `CommandError` on failure.
 fn parse_uuid(field: &str, value: &str) -> Result<Uuid, CommandError> {
@@ -53,30 +27,39 @@ fn parse_matching_mode(value: &str) -> Result<MatchingMode, CommandError> {
 /// Returns all combos.
 #[tauri::command]
 pub fn get_all_combos(state: State<AppState>) -> Result<Vec<Combo>, CommandError> {
-    let manager = state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-    Ok(manager.get_all_combos())
+    state.read(|manager| manager.get_all_combos())
 }
 
 /// Returns a single combo by ID, or null if not found.
 #[tauri::command]
 pub fn get_combo(state: State<AppState>, id: String) -> Result<Option<Combo>, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let manager = state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-    Ok(manager.get_combo(uuid))
+    state.read(|manager| manager.get_combo(uuid))
+}
+
+/// Returns why typing the keyword would never trigger a combo, or null. This is
+/// only a warning: such a combo can be saved.
+#[tauri::command]
+pub fn get_keyword_warning(keyword: String) -> Option<String> {
+    keyword_warning(&keyword)
+}
+
+fn keyword_warning(keyword: &str) -> Option<String> {
+    let keyword = keyword.trim();
+    if validate_keyword(keyword).is_err() || keyword_can_trigger(keyword) {
+        return None;
+    }
+    Some(
+        "Typing this keyword will not expand it: only the letters a–z and digits are recognised."
+            .to_string(),
+    )
 }
 
 /// Creates a new combo.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // arguments are the frontend IPC contract
 pub fn create_combo(
-    combo_state: State<AppState>,
-    engine_state: State<EngineState>,
+    app: AppHandle,
     name: String,
     keyword: String,
     snippet: String,
@@ -86,27 +69,16 @@ pub fn create_combo(
 ) -> Result<Combo, CommandError> {
     let gid = parse_uuid("group_id", &group_id)?;
     let mode = parse_matching_mode(&matching_mode)?;
-    let mut manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-    let combo = manager
-        .create_combo(name, keyword, snippet, gid, mode, case_sensitive)
-        .map_err(CommandError::from)?;
-    drop(manager);
-
-    // Reload combos into expansion engine
-    reload_engine_combos(&combo_state, &engine_state)?;
-
-    Ok(combo)
+    change_library(&app, |manager| {
+        manager.create_combo(name, keyword, snippet, gid, mode, case_sensitive)
+    })
 }
 
 /// Updates an existing combo. Only provided fields are changed.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // arguments are the frontend IPC contract
 pub fn update_combo(
-    combo_state: State<AppState>,
-    engine_state: State<EngineState>,
+    app: AppHandle,
     id: String,
     name: Option<String>,
     keyword: Option<String>,
@@ -119,12 +91,8 @@ pub fn update_combo(
     let uuid = parse_uuid("id", &id)?;
     let gid = group_id.map(|g| parse_uuid("group_id", &g)).transpose()?;
     let mode = matching_mode.map(|m| parse_matching_mode(&m)).transpose()?;
-    let mut manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-    let combo = manager
-        .update_combo(
+    change_library(&app, |manager| {
+        manager.update_combo(
             uuid,
             name,
             keyword,
@@ -134,89 +102,60 @@ pub fn update_combo(
             case_sensitive,
             enabled,
         )
-        .map_err(CommandError::from)?;
-    drop(manager);
-
-    // Reload combos into expansion engine
-    reload_engine_combos(&combo_state, &engine_state)?;
-
-    Ok(combo)
+    })
 }
 
 /// Deletes a combo by ID.
 #[tauri::command]
-pub fn delete_combo(
-    combo_state: State<AppState>,
-    engine_state: State<EngineState>,
-    id: String,
-) -> Result<(), CommandError> {
+pub fn delete_combo(app: AppHandle, id: String) -> Result<(), CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let mut manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-    manager.delete_combo(uuid).map_err(CommandError::from)?;
-    drop(manager);
-
-    // Reload combos into expansion engine
-    reload_engine_combos(&combo_state, &engine_state)?;
-
-    Ok(())
+    change_library(&app, |manager| manager.delete_combo(uuid))
 }
 
-/// Duplicates a combo, returning the new copy.
+/// Duplicates a combo, returning the new copy, which is switched off.
 #[tauri::command]
-pub fn duplicate_combo(state: State<AppState>, id: String) -> Result<Combo, CommandError> {
+pub fn duplicate_combo(app: AppHandle, id: String) -> Result<Combo, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-    manager.duplicate_combo(uuid).map_err(CommandError::from)
+    change_library(&app, |manager| manager.duplicate_combo(uuid))
 }
 
 /// Moves a combo to a different group.
 #[tauri::command]
 pub fn move_combo_to_group(
-    state: State<AppState>,
+    app: AppHandle,
     combo_id: String,
     group_id: String,
 ) -> Result<(), CommandError> {
     let cid = parse_uuid("combo_id", &combo_id)?;
     let gid = parse_uuid("group_id", &group_id)?;
-    let mut manager = state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-    manager
-        .move_combo_to_group(cid, gid)
-        .map_err(CommandError::from)
+    change_library(&app, |manager| manager.move_combo_to_group(cid, gid))
 }
 
 /// Toggles a combo's enabled state and returns the new state.
 #[tauri::command]
-pub fn toggle_combo(
-    combo_state: State<AppState>,
-    engine_state: State<EngineState>,
-    id: String,
-) -> Result<bool, CommandError> {
+pub fn toggle_combo(app: AppHandle, id: String) -> Result<bool, CommandError> {
     let uuid = parse_uuid("id", &id)?;
-    let mut manager = combo_state.combo_manager.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire combo manager lock".to_string(),
-    })?;
-    let enabled = manager.toggle_combo(uuid).map_err(CommandError::from)?;
-    drop(manager);
-
-    // Reload combos into expansion engine
-    reload_engine_combos(&combo_state, &engine_state)?;
-
-    Ok(enabled)
+    change_library(&app, |manager| manager.toggle_combo(uuid))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_keyword_warning() {
+        for keyword in ["sig", "Sig2", " sig "] {
+            assert_eq!(keyword_warning(keyword), None, "{keyword:?}");
+        }
+        for keyword in [";sig", "e-mail", "été"] {
+            let warning = keyword_warning(keyword).unwrap_or_default();
+            assert!(warning.contains("letters a–z and digits"), "{keyword:?}");
+        }
+        // These are errors already.
+        for keyword in ["", " ", "x", ";", "a b"] {
+            assert_eq!(keyword_warning(keyword), None, "{keyword:?}");
+        }
+    }
 
     #[test]
     fn test_parse_uuid_valid() {

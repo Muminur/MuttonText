@@ -1,12 +1,14 @@
 import React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { getErrorMessage } from "@/lib/errors";
 import { Group, CreateGroupInput } from "@/lib/types";
 
 interface GroupEditorProps {
   open: boolean;
   onClose: () => void;
-  onSave: (data: CreateGroupInput) => void;
+  /** If this rejects, the dialog shows the error and stays open */
+  onSave: (data: CreateGroupInput) => Promise<void> | void;
   group?: Group;
 }
 
@@ -30,7 +32,7 @@ export const GroupEditor: React.FC<GroupEditorProps> = ({ open, onClose, onSave,
     setErrors({});
   }, [group, open]);
 
-  const handleSave = () => {
+  const handleSave = async () => {
     // Validation
     const newErrors: { name?: string } = {};
     if (!name.trim()) {
@@ -42,13 +44,17 @@ export const GroupEditor: React.FC<GroupEditorProps> = ({ open, onClose, onSave,
       return;
     }
 
-    onSave({
-      name: name.trim(),
-      description: description.trim(),
-      enabled: group?.enabled ?? true,
-    });
-
-    onClose();
+    setErrors({});
+    try {
+      await onSave({
+        name: name.trim(),
+        description: description.trim(),
+        enabled: group?.enabled ?? true,
+      });
+      onClose();
+    } catch (error) {
+      setErrors({ name: getErrorMessage(error) });
+    }
   };
 
   const handleCancel = () => {

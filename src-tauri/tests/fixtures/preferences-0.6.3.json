@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "playSound": false,
+  "showSystemTray": true,
+  "startAtLogin": false,
+  "startMinimized": false,
+  "defaultMatchingMode": "strict",
+  "defaultCaseSensitive": false,
+  "comboTriggerShortcut": "",
+  "pickerShortcut": "Ctrl+Shift+Space",
+  "pasteMethod": "clipboard",
+  "theme": "dark",
+  "backupEnabled": true,
+  "backupIntervalHours": 24,
+  "maxBackups": 50,
+  "autoCheckUpdates": true,
+  "excludedApps": [
+    "keepassxc"
+  ]
+}

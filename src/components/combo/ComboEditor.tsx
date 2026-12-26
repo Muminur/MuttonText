@@ -7,6 +7,8 @@ import * as Select from "@radix-ui/react-select";
 import { X, ChevronDown, Check } from "lucide-react";
 import { useGroupStore } from "../../stores/groupStore";
 import { createComboSchema } from "../../lib/schemas";
+import { getErrorMessage } from "../../lib/errors";
+import { getKeywordWarning } from "../../lib/tauri";
 import { InsertVariableMenu } from "./InsertVariableMenu";
 import { SnippetEditor } from "./SnippetEditor";
 import type { Combo, CreateComboInput } from "../../lib/types";
@@ -15,6 +17,7 @@ import type { z } from "zod";
 interface ComboEditorProps {
   open: boolean;
   combo?: Combo;
+  /** If this rejects, the dialog shows the error and keeps the input */
   onSave: (data: CreateComboInput) => Promise<void> | void;
   onCancel: () => void;
 }
@@ -25,6 +28,9 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
   const { groups } = useGroupStore();
   const snippetRef = useRef<HTMLTextAreaElement>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [keywordWarning, setKeywordWarning] = useState<string | null>(null);
+  const defaultGroupId = (groups.find((group) => group.isDefault) ?? groups[0])?.id || "";
 
   const {
     register,
@@ -40,16 +46,32 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
       description: "",
       keyword: "",
       snippet: "",
-      groupId: groups[0]?.id || "",
+      groupId: defaultGroupId,
       matchingMode: "strict",
       caseSensitive: false,
       enabled: true,
     },
   });
+  const keyword = watch("keyword");
+
+  // The backend knows which keywords can be typed. An older answer must not
+  // replace a newer one.
+  useEffect(() => {
+    let active = true;
+    if (open) {
+      getKeywordWarning(keyword)
+        .then((warning) => active && setKeywordWarning(warning))
+        .catch((error) => console.error("Failed to check the keyword:", error));
+    }
+    return () => {
+      active = false;
+    };
+  }, [open, keyword]);
 
   // Reset form when combo or open changes
   useEffect(() => {
     if (open) {
+      setSaveError(null);
       if (combo) {
         reset({
           name: combo.name,
@@ -67,19 +89,22 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
           description: "",
           keyword: "",
           snippet: "",
-          groupId: groups[0]?.id || "",
+          groupId: defaultGroupId,
           matchingMode: "strict",
           caseSensitive: false,
           enabled: true,
         });
       }
     }
-  }, [open, combo, reset, groups]);
+  }, [open, combo, reset, defaultGroupId]);
 
   const onSubmit = async (data: ComboFormData) => {
     setSubmitting(true);
+    setSaveError(null);
     try {
       await onSave(data);
+    } catch (error) {
+      setSaveError(getErrorMessage(error));
     } finally {
       setSubmitting(false);
     }
@@ -180,6 +205,11 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
               />
               {errors.keyword && (
                 <p className="text-red-500 text-sm mt-1">{errors.keyword.message}</p>
+              )}
+              {!errors.keyword && keywordWarning && (
+                <p role="status" className="text-yellow-700 dark:text-yellow-400 text-sm mt-1">
+                  {keywordWarning}
+                </p>
               )}
             </div>
 
@@ -293,6 +323,12 @@ export function ComboEditor({ open, combo, onSave, onCancel }: ComboEditorProps)
                 <span className="text-sm text-gray-700 dark:text-gray-300">Enabled</span>
               </label>
             </div>
+
+            {saveError && (
+              <p role="alert" className="text-red-500 text-sm">
+                {saveError}
+              </p>
+            )}
 
             {/* Actions */}
             <div className="flex justify-end gap-2 pt-4 border-t border-gray-200 dark:border-gray-700">

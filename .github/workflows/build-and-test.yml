@@ -17,10 +17,20 @@ jobs:
   checks:
     name: Checks
     uses: ./.github/workflows/checks.yml
+    with:
+      macos: false
+
+  # Nothing may `needs` this job: GitHub often has no macOS runner to give it, and a
+  # pull request must not wait for one. release.yml still blocks on the same check.
+  macos-advisory:
+    name: Rust check (macOS, advisory)
+    uses: ./.github/workflows/macos-check.yml
 
   build-deb:
     name: Build .deb (${{ matrix.os }})
     needs: checks
+    # Explicit, so that the macOS job skipped inside checks.yml cannot skip this one too.
+    if: ${{ !cancelled() && needs.checks.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:

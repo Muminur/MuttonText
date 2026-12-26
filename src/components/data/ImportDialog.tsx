@@ -2,6 +2,7 @@ import React, { useState, useCallback, useRef } from "react";
 import { XIcon, UploadIcon, FileIcon, AlertCircleIcon, CheckCircleIcon } from "lucide-react";
 import type { ImportPreview, ImportResult, ConflictResolution } from "@/lib/types";
 import { previewImport, importCombos } from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
 
 interface ImportDialogProps {
   isOpen: boolean;
@@ -60,7 +61,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       setPreview(p);
       setStage("preview");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(getErrorMessage(err));
     }
   }, []);
 
@@ -68,6 +69,8 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      // Otherwise choosing the same file again would not trigger a change event
+      e.target.value = "";
       if (file.size > MAX_FILE_SIZE) {
         setError("File exceeds 10 MB size limit");
         return;
@@ -110,7 +113,7 @@ export const ImportDialog: React.FC<ImportDialogProps> = ({
       setStage("results");
       onImportComplete();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(getErrorMessage(err));
       setStage("preview");
     }
   }, [preview, fileContent, conflict, onImportComplete]);

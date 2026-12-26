@@ -72,17 +72,12 @@ export const Sidebar: React.FC = () => {
     reorderGroups(reorderedGroups);
   };
 
+  // The editor closes itself, or shows the error if this fails
   const handleSaveGroup = async (data: CreateGroupInput) => {
-    try {
-      if (editingGroup) {
-        await updateGroup(editingGroup.id, data);
-      } else {
-        await createGroup(data);
-      }
-      setEditorOpen(false);
-      setEditingGroup(undefined);
-    } catch (error) {
-      console.error("Failed to save group:", error);
+    if (editingGroup) {
+      await updateGroup(editingGroup.id, data);
+    } else {
+      await createGroup(data);
     }
   };
 

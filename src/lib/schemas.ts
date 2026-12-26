@@ -49,6 +49,7 @@ export const groupSchema = z.object({
   name: z.string(),
   description: z.string(),
   enabled: z.boolean(),
+  isDefault: z.boolean(),
   createdAt: z.string(),
   modifiedAt: z.string(),
 });
@@ -84,23 +85,42 @@ export const preferencesSchema = z.object({
   excludedApps: z.array(z.string()),
 });
 
+/** Arguments for `refine`: a maximum length in characters, not UTF-16 units. */
+const atMost = (label: string, max: number) =>
+  [
+    (val: string) => val.length <= max || [...val].length <= max,
+    { message: `${label} must be at most ${max} characters` },
+  ] as const;
+
 /**
  * Create combo schema with validation rules
- * - Keyword must have no spaces
+ * - Keyword is trimmed and must have no whitespace or control characters
  * - Keyword must be at least 2 characters
  * - Snippet cannot be empty or only whitespace
+ *
+ * The rules and limits are those of the backend, see `validate_keyword` in
+ * src-tauri/src/models/combo.rs.
  */
 export const createComboSchema = z.object({
-  name: z.string(),
-  description: z.string(),
+  name: z.string().refine(...atMost("Name", 500)),
+  description: z.string().refine(...atMost("Description", 10_000)),
   keyword: z
     .string()
-    .min(2, "Keyword must be at least 2 characters")
-    .refine((val) => !val.includes(" "), {
+    .trim()
+    .refine(...atMost("Keyword", 128))
+    .refine((val) => [...val].length >= 2, {
+      message: "Keyword must be at least 2 characters",
+    })
+    .refine((val) => !/\s/u.test(val), {
       message: "Keyword cannot contain spaces",
+    })
+    // Control characters except those that count as whitespace
+    .refine((val) => !/[^\P{Cc}\s]/u.test(val), {
+      message: "Keyword cannot contain control characters",
     }),
   snippet: z
     .string()
+    .refine(...atMost("Snippet", 1_000_000))
     .min(1, "Snippet cannot be empty")
     .refine((val) => val.trim().length > 0, {
       message: "Snippet cannot be only whitespace",
@@ -120,7 +140,11 @@ export const updateComboSchema = createComboSchema.partial();
  * Create group schema
  */
 export const createGroupSchema = z.object({
-  name: z.string().min(1, "Group name cannot be empty"),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Group name cannot be empty")
+    .refine(...atMost("Group name", 200)),
   description: z.string(),
   enabled: z.boolean(),
 });

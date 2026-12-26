@@ -2,13 +2,17 @@ import { useEffect, useState, useCallback } from "react";
 import { MainLayout } from "./components/common/MainLayout";
 import { ContentArea } from "./components/common/ContentArea";
 import { AccessibilityBanner } from "./components/common/AccessibilityBanner";
+import { StartupWarnings } from "./components/common/StartupWarnings";
 import { ComboList } from "./components/combo/ComboList";
 import { PreferencesDialog } from "./components/preferences/PreferencesDialog";
 import { ImportDialog, ExportDialog, BackupManager } from "./components/data";
 import { usePreferencesStore } from "./stores/preferencesStore";
 import { useComboStore } from "./stores/comboStore";
+import { useGroupStore } from "./stores/groupStore";
 import { useTheme } from "./hooks/useTheme";
+import { getErrorMessage } from "./lib/errors";
 import { EVENTS } from "./lib/events";
+import type { Combo } from "./lib/types";
 
 function App() {
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -16,7 +20,14 @@ function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const { preferences, loadPreferences } = usePreferencesStore();
-  const { combos, toggleCombo: toggleSingleCombo } = useComboStore();
+  const {
+    combos,
+    toggleCombo: toggleSingleCombo,
+    loadCombos,
+    clearSelection,
+    setActionError,
+  } = useComboStore();
+  const { loadGroups, selectGroup } = useGroupStore();
   useTheme(preferences?.theme);
 
   useEffect(() => {
@@ -43,19 +54,43 @@ function App() {
     window.dispatchEvent(new CustomEvent(EVENTS.NEW_GROUP));
   }, []);
 
-  const handleEnableAll = useCallback(async () => {
-    const disabledCombos = combos.filter((c) => !c.enabled);
-    for (const combo of disabledCombos) {
-      await toggleSingleCombo(combo.id);
-    }
-  }, [combos, toggleSingleCombo]);
+  const toggleEach = useCallback(
+    async (selected: Combo[]) => {
+      // A combo cannot be enabled if its keyword is in use, e.g. for a copy
+      const errors: string[] = [];
+      for (const combo of selected) {
+        await toggleSingleCombo(combo.id).catch((error) => errors.push(getErrorMessage(error)));
+      }
+      if (errors.length > 0) {
+        const count = errors.length === 1 ? "1 combo" : `${errors.length} combos`;
+        setActionError(`${count} could not be changed. ${errors[0]}`);
+      }
+    },
+    [toggleSingleCombo, setActionError],
+  );
 
-  const handleDisableAll = useCallback(async () => {
-    const enabledCombos = combos.filter((c) => c.enabled);
-    for (const combo of enabledCombos) {
-      await toggleSingleCombo(combo.id);
-    }
-  }, [combos, toggleSingleCombo]);
+  const handleEnableAll = useCallback(
+    () => toggleEach(combos.filter((c) => !c.enabled)),
+    [combos, toggleEach],
+  );
+
+  const handleDisableAll = useCallback(
+    () => toggleEach(combos.filter((c) => c.enabled)),
+    [combos, toggleEach],
+  );
+
+  const reloadLibrary = useCallback(() => {
+    loadGroups();
+    loadCombos();
+  }, [loadGroups, loadCombos]);
+
+  const handleRestored = useCallback(() => {
+    // The selected combos and group may no longer exist
+    clearSelection();
+    selectGroup(null);
+    reloadLibrary();
+    loadPreferences();
+  }, [clearSelection, selectGroup, reloadLibrary, loadPreferences]);
 
   const handleCheckForUpdates = useCallback(() => {
     setPreferencesOpen(true);
@@ -74,6 +109,7 @@ function App() {
       onCheckForUpdates={handleCheckForUpdates}
     >
       <AccessibilityBanner />
+      <StartupWarnings />
       <ContentArea>
         <ComboList />
       </ContentArea>
@@ -83,14 +119,16 @@ function App() {
       <ImportDialog
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
-        onImportComplete={() => {
-          // Could trigger a combo refresh here
-        }}
+        onImportComplete={reloadLibrary}
       />
 
       <ExportDialog isOpen={exportOpen} onClose={() => setExportOpen(false)} />
 
-      <BackupManager isOpen={backupsOpen} onClose={() => setBackupsOpen(false)} />
+      <BackupManager
+        isOpen={backupsOpen}
+        onClose={() => setBackupsOpen(false)}
+        onRestored={handleRestored}
+      />
     </MainLayout>
   );
 }

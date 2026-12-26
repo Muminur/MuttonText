@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { XIcon, PlusIcon, RotateCcwIcon, TrashIcon, AlertTriangleIcon } from "lucide-react";
-import type { BackupInfo } from "@/lib/types";
+import type { BackupInfo, RestoreResult } from "@/lib/types";
 import { listBackups, createBackup, restoreBackup, deleteBackup } from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
 
 interface BackupManagerProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Called after a restore has replaced the combos, groups and preferences. */
+  onRestored: () => void;
 }
 
 function formatDate(iso: string): string {
@@ -22,10 +25,19 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose }) => {
+function describeRestore({ comboCount, groupCount, preferencesRestored }: RestoreResult): string {
+  const combos = comboCount === 1 ? "1 combo" : `${comboCount} combos`;
+  const groups = groupCount === 1 ? "1 group" : `${groupCount} groups`;
+  return preferencesRestored
+    ? `Restored ${combos} in ${groups} and your preferences.`
+    : `Restored ${combos} in ${groups}. Your current preferences were kept.`;
+}
+
+export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose, onRestored }) => {
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [restored, setRestored] = useState<RestoreResult | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     type: "restore" | "delete";
     id: string;
@@ -38,7 +50,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
       const list = await listBackups();
       setBackups(list);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -46,43 +58,49 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
 
   useEffect(() => {
     if (isOpen) {
+      setRestored(null);
       loadBackups();
     }
   }, [isOpen, loadBackups]);
 
   const handleCreate = useCallback(async () => {
     setError("");
+    setRestored(null);
     try {
       await createBackup();
       await loadBackups();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(getErrorMessage(err));
     }
   }, [loadBackups]);
 
   const handleRestore = useCallback(
     async (id: string) => {
       setError("");
+      setRestored(null);
       setConfirmAction(null);
       try {
-        await restoreBackup(id);
+        setRestored(await restoreBackup(id));
+        onRestored();
+        // The list now includes the backup made of the replaced data
         await loadBackups();
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(getErrorMessage(err));
       }
     },
-    [loadBackups],
+    [loadBackups, onRestored],
   );
 
   const handleDelete = useCallback(
     async (id: string) => {
       setError("");
+      setRestored(null);
       setConfirmAction(null);
       try {
         await deleteBackup(id);
         await loadBackups();
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(getErrorMessage(err));
       }
     },
     [loadBackups],
@@ -111,7 +129,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
         </div>
 
         {/* Toolbar */}
-        <div className="flex items-center border-b dark:border-gray-700 px-6 py-2">
+        <div className="flex items-center gap-3 border-b dark:border-gray-700 px-6 py-2">
           <button
             onClick={handleCreate}
             className="flex items-center gap-1.5 rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700"
@@ -119,6 +137,9 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
             <PlusIcon size={14} />
             Create Backup
           </button>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            The oldest backups are removed beyond the limit in Preferences, Data.
+          </p>
         </div>
 
         {/* Body */}
@@ -140,6 +161,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
               {backups.map((backup) => (
                 <div
                   key={backup.id}
+                  data-testid="backup-row"
                   className="flex items-center justify-between rounded border dark:border-gray-700 p-3"
                 >
                   <div className="min-w-0 flex-1">
@@ -147,17 +169,20 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
                       {formatDate(backup.timestamp)}
                     </p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {backup.comboCount} combos &middot; {formatSize(backup.sizeBytes)}
+                      {backup.valid ? `${backup.comboCount} combos` : "Unreadable file"} &middot;{" "}
+                      {formatSize(backup.sizeBytes)}
                     </p>
                   </div>
                   <div className="flex gap-1">
-                    <button
-                      onClick={() => setConfirmAction({ type: "restore", id: backup.id })}
-                      className="rounded p-1.5 text-gray-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 hover:text-blue-600 dark:hover:text-blue-400"
-                      title="Restore"
-                    >
-                      <RotateCcwIcon size={14} />
-                    </button>
+                    {backup.valid && (
+                      <button
+                        onClick={() => setConfirmAction({ type: "restore", id: backup.id })}
+                        className="rounded p-1.5 text-gray-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 hover:text-blue-600 dark:hover:text-blue-400"
+                        title="Restore"
+                      >
+                        <RotateCcwIcon size={14} />
+                      </button>
+                    )}
                     <button
                       onClick={() => setConfirmAction({ type: "delete", id: backup.id })}
                       className="rounded p-1.5 text-gray-400 hover:bg-red-50 dark:hover:bg-red-900/30 hover:text-red-600 dark:hover:text-red-400"
@@ -167,6 +192,20 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
                     </button>
                   </div>
                 </div>
+              ))}
+            </div>
+          )}
+
+          {restored && (
+            <div
+              role="status"
+              className="mt-3 rounded border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 p-2 text-xs text-green-700 dark:text-green-400"
+            >
+              <p>{describeRestore(restored)}</p>
+              {restored.warnings.map((warning) => (
+                <p key={warning} className="text-yellow-700 dark:text-yellow-400">
+                  {warning}
+                </p>
               ))}
             </div>
           )}
@@ -185,7 +224,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({ isOpen, onClose })
               <AlertTriangleIcon size={16} className="text-yellow-600" />
               <p className="flex-1 text-sm text-yellow-800 dark:text-yellow-200">
                 {confirmAction.type === "restore"
-                  ? "Restore this backup? Current data will be replaced."
+                  ? "Restore this backup? Current data will be replaced; it is backed up first."
                   : "Delete this backup? This cannot be undone."}
               </p>
               <button

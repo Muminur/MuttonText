@@ -23,9 +23,12 @@ pub enum StorageError {
     #[error("Config directory not found")]
     ConfigDirNotFound,
 
-    /// A file lock could not be acquired because another process holds it.
-    #[error("File locked by another process")]
-    FileLocked,
+    /// The file exists but could not be opened. What is in it is unknown, so it
+    /// must not be replaced.
+    #[error(
+        "{0} could not be opened and is therefore not replaced; restart MuttonText to try again"
+    )]
+    NotReplaceable(String),
 
     /// A data migration between schema versions failed.
     #[error("Migration failed: {0}")]
@@ -36,13 +39,13 @@ pub enum StorageError {
 const APP_DIR_NAME: &str = "muttontext";
 
 /// The filename for the combo library JSON file.
-const COMBOS_FILENAME: &str = "combos.json";
+pub(crate) const COMBOS_FILENAME: &str = "combos.json";
 
 /// The filename for the user preferences JSON file.
-const PREFERENCES_FILENAME: &str = "preferences.json";
+pub(crate) const PREFERENCES_FILENAME: &str = "preferences.json";
 
 /// The subdirectory name for backups.
-const BACKUPS_DIR_NAME: &str = "backups";
+pub(crate) const BACKUPS_DIR_NAME: &str = "backups";
 
 /// The subdirectory name for logs.
 const LOGS_DIR_NAME: &str = "logs";
@@ -151,8 +154,8 @@ mod tests {
         let err = StorageError::ConfigDirNotFound;
         assert_eq!(format!("{err}"), "Config directory not found");
 
-        let err = StorageError::FileLocked;
-        assert_eq!(format!("{err}"), "File locked by another process");
+        let err = StorageError::NotReplaceable("combos.json".to_string());
+        assert!(format!("{err}").starts_with("combos.json could not be opened"));
 
         let err = StorageError::MigrationFailed("bad version".to_string());
         assert!(format!("{err}").contains("bad version"));

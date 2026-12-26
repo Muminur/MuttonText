@@ -2,6 +2,7 @@ pub mod commands;
 pub mod managers;
 pub mod models;
 pub mod platform;
+pub mod startup;
 pub mod utils;
 
 use std::sync::Mutex;
@@ -10,17 +11,13 @@ use tracing_subscriber::EnvFilter;
 
 use commands::data_commands::{BackupState, UpdateState};
 use commands::engine_commands::EngineState;
-use commands::preferences_commands::PreferencesState;
 use commands::shortcut_commands::ShortcutState;
+use commands::startup_commands::StartupState;
 use commands::tray_commands::TrayMgrState;
-use commands::AppState;
-use managers::backup_manager::BackupManager;
-use managers::combo_manager::ComboManager;
-use managers::combo_storage::ComboStorage;
+use commands::{AppState, PreferencesState};
 use managers::engine_manager::EngineManager;
-use managers::preferences_manager::PreferencesManager;
 use managers::shortcut_manager::ShortcutManager;
-use managers::storage::{get_backups_dir, get_combos_path, get_preferences_path};
+use managers::storage::get_config_dir;
 use managers::tray_manager::TrayManager;
 use managers::update_manager::UpdateManager;
 
@@ -33,20 +30,28 @@ fn init_tracing() {
         .init();
 }
 
+/// Ends the app because of a problem that leaves nothing to work with.
+fn exit_with_error(message: &str) -> ! {
+    tracing::error!("{}", message);
+    eprintln!("MuttonText: {message}");
+    std::process::exit(1);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_tracing();
 
-    let combos_path = get_combos_path().expect("Failed to resolve combos.json path");
-    let storage = ComboStorage::new(combos_path);
-    let manager = ComboManager::new(storage).expect("Failed to initialize ComboManager");
+    let data_dir = get_config_dir().unwrap_or_else(|e| {
+        exit_with_error(&format!(
+            "cannot start because there is no directory for its data: {e}. \
+             Is the HOME environment variable set?"
+        ))
+    });
+    // Everything below degrades instead of failing, see `startup`.
+    let data = startup::open_user_data(&data_dir);
+    let mut warnings = data.warnings;
     let shortcut_manager = ShortcutManager::new();
     let tray_manager = TrayManager::new();
-    let preferences_path = get_preferences_path().expect("Failed to resolve preferences.json path");
-    let preferences_manager =
-        PreferencesManager::new(preferences_path).expect("Failed to initialize PreferencesManager");
-    let backups_dir = get_backups_dir().expect("Failed to resolve backups directory");
-    let backup_manager = BackupManager::new(backups_dir, 10);
     let update_manager = UpdateManager::new(env!("CARGO_PKG_VERSION").to_string());
 
     // Check accessibility permissions on macOS (required for keyboard monitoring)
@@ -67,29 +72,22 @@ pub fn run() {
         }
     }
 
-    // Initialize expansion engine
+    // Always try to start the engine — rdev::listen will silently receive no
+    // events if accessibility is not granted, but the AXIsProcessTrusted check
+    // can be unreliable on macOS Ventura with ad-hoc signed apps.
     let engine_manager = EngineManager::new();
+    warnings.extend(startup::start_engine(
+        &engine_manager,
+        &data.combos,
+        &data.preferences,
+    ));
+    for warning in &warnings {
+        tracing::warn!("{}", warning);
+    }
 
-    // Load initial combos and preferences into engine
-    let combos = manager.get_all_combos();
-    engine_manager
-        .load_combos(&combos)
-        .expect("Failed to load combos into engine");
-
-    let preferences = preferences_manager.get();
-    engine_manager
-        .apply_preferences(preferences)
-        .expect("Failed to apply preferences to engine");
-
-    // Always start the engine — rdev::listen will silently receive no events
-    // if accessibility is not granted, but the AXIsProcessTrusted check can be
-    // unreliable on macOS Ventura with ad-hoc signed apps.
-    engine_manager
-        .start()
-        .expect("Failed to start expansion engine");
-
-    // Capture start_at_login before moving preferences_manager into Tauri state
-    let start_at_login = preferences.start_at_login;
+    // Captured before the preferences are moved into Tauri state
+    let start_at_login = data.preferences.get().start_at_login;
+    let recovered = data.recovered;
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -106,23 +104,24 @@ pub fn run() {
                 let _ = autolaunch.disable();
             }
 
+            if !recovered {
+                commands::data_commands::auto_backup(app.handle());
+            }
+
             Ok(())
         })
-        .manage(AppState {
-            combo_manager: Mutex::new(manager),
-        })
+        .manage(AppState::new(data.combos))
         .manage(ShortcutState {
             shortcut_manager: Mutex::new(shortcut_manager),
         })
         .manage(TrayMgrState {
             tray_manager: Mutex::new(tray_manager),
         })
-        .manage(PreferencesState {
-            preferences_manager: Mutex::new(preferences_manager),
-        })
+        .manage(PreferencesState::new(data.preferences))
         .manage(BackupState {
-            backup_manager: Mutex::new(backup_manager),
+            backup_manager: Mutex::new(data.backups),
         })
+        .manage(StartupState { warnings })
         .manage(UpdateState {
             update_manager: Mutex::new(update_manager),
         })
@@ -139,6 +138,7 @@ pub fn run() {
             commands::combo_commands::duplicate_combo,
             commands::combo_commands::move_combo_to_group,
             commands::combo_commands::toggle_combo,
+            commands::combo_commands::get_keyword_warning,
             // Group commands
             commands::group_commands::get_all_groups,
             commands::group_commands::get_group,
@@ -178,6 +178,8 @@ pub fn run() {
             commands::data_commands::delete_backup,
             commands::data_commands::check_for_updates,
             commands::data_commands::skip_update_version,
+            // Startup commands
+            commands::startup_commands::get_startup_warnings,
             // Engine commands
             commands::engine_commands::start_engine,
             commands::engine_commands::stop_engine,
@@ -189,7 +191,7 @@ pub fn run() {
             commands::engine_commands::request_accessibility,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .unwrap_or_else(|e| exit_with_error(&format!("the window could not be opened: {e}")));
 }
 
 #[cfg(test)]

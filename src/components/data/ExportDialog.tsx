@@ -2,16 +2,33 @@ import React, { useState, useCallback } from "react";
 import { XIcon, DownloadIcon, CheckCircleIcon } from "lucide-react";
 import type { ExportFormat } from "@/lib/types";
 import { exportCombos } from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
 
 interface ExportDialogProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-const FORMATS: { value: ExportFormat; label: string; extension: string }[] = [
-  { value: "muttonTextJson", label: "MuttonText JSON", extension: ".json" },
-  { value: "textExpanderCsv", label: "TextExpander CSV", extension: ".csv" },
-  { value: "cheatsheetCsv", label: "Cheatsheet CSV", extension: ".csv" },
+const FORMATS: { value: ExportFormat; label: string; extension: string; note: string }[] = [
+  {
+    value: "muttonTextJson",
+    label: "MuttonText JSON",
+    extension: ".json",
+    note: "Everything, for importing into MuttonText.",
+  },
+  {
+    value: "textExpanderCsv",
+    label: "TextExpander CSV",
+    extension: ".csv",
+    // The backend writes the text unchanged, so "=1+1" would run as a formula.
+    note: "For importing into another app. Do not open it in a spreadsheet: text that starts with =, +, - or @ would run as a formula.",
+  },
+  {
+    value: "cheatsheetCsv",
+    label: "Cheatsheet CSV",
+    extension: ".csv",
+    note: "A list of your keywords for a spreadsheet. It has no snippets and cannot be imported again.",
+  },
 ];
 
 export const ExportDialog: React.FC<ExportDialogProps> = ({ isOpen, onClose }) => {
@@ -46,7 +63,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({ isOpen, onClose }) =
       URL.revokeObjectURL(url);
       setSuccess(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(getErrorMessage(err));
     } finally {
       setExporting(false);
     }
@@ -110,6 +127,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({ isOpen, onClose }) =
                       <span className="ml-2 text-xs text-gray-400 dark:text-gray-500">
                         {f.extension}
                       </span>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">{f.note}</p>
                     </div>
                   </label>
                 ))}

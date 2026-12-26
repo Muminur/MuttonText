@@ -2,11 +2,16 @@
 import { create } from "zustand";
 import type { Preferences } from "@/lib/types";
 import * as api from "@/lib/tauri";
+import { getErrorMessage } from "@/lib/errors";
 
 interface PreferencesState {
   // State
+  /** The preferences as last loaded or saved; null until they are known */
   preferences: Preferences | null;
   loading: boolean;
+  /** Why the last load failed. Saving now could overwrite unknown preferences. */
+  loadError: string | null;
+  /** Why the last change failed */
   error: string | null;
 
   // Actions
@@ -17,103 +22,59 @@ interface PreferencesState {
   removeExcludedApp: (app: string) => Promise<void>;
 }
 
-const DEFAULT_PREFERENCES: Preferences = {
-  enabled: true,
-  playSound: true,
-  showSystemTray: true,
-  startAtLogin: false,
-  startMinimized: false,
-  defaultMatchingMode: "strict",
-  defaultCaseSensitive: false,
-  comboTriggerShortcut: "",
-  pickerShortcut: "Ctrl+Space",
-  pasteMethod: "simulateKeystrokes",
-  theme: "system",
-  backupEnabled: true,
-  backupIntervalHours: 24,
-  maxBackups: 10,
-  autoCheckUpdates: true,
-  excludedApps: [],
-};
-
-export const usePreferencesStore = create<PreferencesState>((set, get) => ({
-  preferences: null,
-  loading: false,
-  error: null,
-
-  loadPreferences: async () => {
-    set({ loading: true, error: null });
-    try {
-      const preferences = await api.getPreferences();
-      set({ preferences, loading: false });
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to load preferences";
-      // Use defaults if backend not available
-      set({ preferences: DEFAULT_PREFERENCES, error: errorMessage, loading: false });
-    }
-  },
-
-  updatePreferences: async (prefs) => {
+export const usePreferencesStore = create<PreferencesState>((set, get) => {
+  /** Runs a change; if it fails, remembers why and passes the error on. */
+  const change = async (action: () => Promise<Partial<PreferencesState>>) => {
     set({ error: null });
     try {
-      await api.updatePreferences(prefs);
-      set({ preferences: prefs });
+      set(await action());
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to update preferences";
-      set({ error: errorMessage });
+      set({ error: getErrorMessage(error) });
       throw error;
     }
-  },
+  };
 
-  resetPreferences: async () => {
-    set({ error: null });
-    try {
-      const defaults = await api.resetPreferences();
-      set({ preferences: defaults });
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to reset preferences";
-      set({ error: errorMessage });
-      throw error;
-    }
-  },
+  /** The backend decides what is stored: it trims names and drops duplicates. */
+  const withStoredExcludedApps = async () => {
+    const excludedApps = await api.getExcludedApps();
+    const { preferences } = get();
+    return { preferences: preferences && { ...preferences, excludedApps } };
+  };
 
-  addExcludedApp: async (app) => {
-    set({ error: null });
-    try {
-      await api.addExcludedApp(app);
-      const prefs = get().preferences;
-      if (prefs) {
-        set({
-          preferences: {
-            ...prefs,
-            excludedApps: [...prefs.excludedApps, app],
-          },
-        });
+  return {
+    preferences: null,
+    loading: false,
+    loadError: null,
+    error: null,
+
+    loadPreferences: async () => {
+      set({ loading: true, loadError: null, error: null });
+      try {
+        const preferences = await api.getPreferences();
+        set({ preferences, loading: false });
+      } catch (error) {
+        set({ loadError: getErrorMessage(error), loading: false });
       }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to add excluded app";
-      set({ error: errorMessage });
-      throw error;
-    }
-  },
+    },
 
-  removeExcludedApp: async (app) => {
-    set({ error: null });
-    try {
-      await api.removeExcludedApp(app);
-      const prefs = get().preferences;
-      if (prefs) {
-        set({
-          preferences: {
-            ...prefs,
-            excludedApps: prefs.excludedApps.filter((a) => a !== app),
-          },
-        });
-      }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to remove excluded app";
-      set({ error: errorMessage });
-      throw error;
-    }
-  },
-}));
+    updatePreferences: (prefs) =>
+      change(async () => {
+        await api.updatePreferences(prefs);
+        return { preferences: prefs };
+      }),
+
+    resetPreferences: () => change(async () => ({ preferences: await api.resetPreferences() })),
+
+    addExcludedApp: (app) =>
+      change(async () => {
+        await api.addExcludedApp(app);
+        return withStoredExcludedApps();
+      }),
+
+    removeExcludedApp: (app) =>
+      change(async () => {
+        await api.removeExcludedApp(app);
+        return withStoredExcludedApps();
+      }),
+  };
+});

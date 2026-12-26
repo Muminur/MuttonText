@@ -3,18 +3,19 @@
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
-use tracing;
 
-use crate::models::preferences::Preferences;
+use crate::managers::preferences_storage::PreferencesStorage;
+use crate::managers::storage::StorageError;
+use crate::models::preferences::{normalize_excluded_apps, Preferences};
+
+/// Highest accepted value of `Preferences::max_backups`.
+pub(crate) const MAX_BACKUPS_LIMIT: u32 = 1000;
 
 /// Errors from preferences management operations.
 #[derive(Debug, Error)]
 pub enum PreferencesError {
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
-
-    #[error("Serialization error: {0}")]
-    Serialization(#[from] serde_json::Error),
+    #[error("Storage error: {0}")]
+    Storage(#[from] StorageError),
 
     #[error("Validation error: {0}")]
     Validation(String),
@@ -24,19 +25,27 @@ pub enum PreferencesError {
 }
 
 /// Manages user preferences with load/save/validation.
+///
+/// Every change is saved before it takes effect in memory, so a failed save
+/// changes nothing.
 pub struct PreferencesManager {
     preferences: Preferences,
-    storage_path: PathBuf,
+    storage: PreferencesStorage,
 }
 
 impl PreferencesManager {
     /// Creates a new manager, loading from `storage_path` or using defaults.
     pub fn new(storage_path: PathBuf) -> Result<Self, PreferencesError> {
-        let preferences = Self::load(&storage_path)?;
-        Ok(Self {
+        let storage = PreferencesStorage::new(storage_path);
+        Ok(Self::with_preferences(storage.load()?, storage))
+    }
+
+    /// Creates a manager for preferences that have already been loaded.
+    pub fn with_preferences(preferences: Preferences, storage: PreferencesStorage) -> Self {
+        Self {
             preferences,
-            storage_path,
-        })
+            storage,
+        }
     }
 
     /// Returns a reference to the current preferences.
@@ -45,38 +54,33 @@ impl PreferencesManager {
     }
 
     /// Updates preferences after validation and saves to disk.
-    pub fn update(&mut self, prefs: Preferences) -> Result<(), PreferencesError> {
+    pub fn update(&mut self, mut prefs: Preferences) -> Result<(), PreferencesError> {
+        prefs.excluded_apps = normalize_excluded_apps(prefs.excluded_apps);
         Self::validate(&prefs)?;
-        self.preferences = prefs;
-        self.save()
+        self.save_and_use(prefs)
     }
 
     /// Saves current preferences to disk.
     pub fn save(&self) -> Result<(), PreferencesError> {
-        if let Some(parent) = self.storage_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_string_pretty(&self.preferences)?;
-        std::fs::write(&self.storage_path, json)?;
-        tracing::debug!("Preferences saved to {:?}", self.storage_path);
+        Ok(self.storage.save(&self.preferences)?)
+    }
+
+    /// Saves `prefs` and only then makes them the current ones. They are not
+    /// validated: use `update` for anything that comes from the user.
+    pub(crate) fn save_and_use(&mut self, prefs: Preferences) -> Result<(), PreferencesError> {
+        self.storage.save(&prefs)?;
+        self.preferences = prefs;
         Ok(())
     }
 
     /// Loads preferences from the given path, returning defaults if not found.
     pub fn load(path: &Path) -> Result<Preferences, PreferencesError> {
-        if !path.exists() {
-            tracing::info!("Preferences file not found at {:?}, using defaults", path);
-            return Ok(Preferences::default());
-        }
-        let content = std::fs::read_to_string(path)?;
-        let prefs: Preferences = serde_json::from_str(&content)?;
-        Ok(prefs)
+        Ok(PreferencesStorage::new(path.to_path_buf()).load()?)
     }
 
     /// Resets preferences to defaults and saves.
     pub fn reset_to_defaults(&mut self) -> Result<(), PreferencesError> {
-        self.preferences = Preferences::default();
-        self.save()
+        self.save_and_use(Preferences::default())
     }
 
     /// Returns the list of excluded application names.
@@ -87,27 +91,34 @@ impl PreferencesManager {
     /// Adds an app to the exclusion list. Returns error if already present.
     pub fn add_excluded_app(&mut self, app: String) -> Result<(), PreferencesError> {
         const MAX_EXCLUDED_APPS: usize = 100;
-        if self.preferences.excluded_apps.len() >= MAX_EXCLUDED_APPS {
+        let app = app.trim();
+        if app.is_empty() {
+            return Err(PreferencesError::Validation(
+                "Application name must not be empty".to_string(),
+            ));
+        }
+        let mut prefs = self.preferences.clone();
+        if prefs.excluded_apps.len() >= MAX_EXCLUDED_APPS {
             return Err(PreferencesError::Validation(
                 "Maximum of 100 excluded apps reached".to_string(),
             ));
         }
-        if self.preferences.excluded_apps.iter().any(|a| a == &app) {
-            return Err(PreferencesError::AppAlreadyExcluded(app));
+        if prefs.excluded_apps.iter().any(|a| is_same_app(a, app)) {
+            return Err(PreferencesError::AppAlreadyExcluded(app.to_string()));
         }
-        self.preferences.excluded_apps.push(app);
-        self.save()
+        prefs.excluded_apps.push(app.to_string());
+        self.save_and_use(prefs)
     }
 
     /// Removes an app from the exclusion list. Returns whether it was found.
     pub fn remove_excluded_app(&mut self, app: &str) -> Result<bool, PreferencesError> {
-        let len_before = self.preferences.excluded_apps.len();
-        self.preferences.excluded_apps.retain(|a| a != app);
-        let removed = self.preferences.excluded_apps.len() < len_before;
-        if removed {
-            self.save()?;
+        let mut prefs = self.preferences.clone();
+        prefs.excluded_apps.retain(|a| !is_same_app(a, app));
+        if prefs.excluded_apps.len() == self.preferences.excluded_apps.len() {
+            return Ok(false);
         }
-        Ok(removed)
+        self.save_and_use(prefs)?;
+        Ok(true)
     }
 
     /// Validates preferences values.
@@ -127,13 +138,18 @@ impl PreferencesManager {
                 "Max backups must be greater than 0".to_string(),
             ));
         }
-        if prefs.max_backups > 1000 {
+        if prefs.max_backups > MAX_BACKUPS_LIMIT {
             return Err(PreferencesError::Validation(
                 "Max backups cannot exceed 1000".to_string(),
             ));
         }
         Ok(())
     }
+}
+
+/// Exclusions are matched without regard to case.
+fn is_same_app(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 #[cfg(test)]
@@ -261,6 +277,93 @@ mod tests {
 
         let err = PreferencesError::AppAlreadyExcluded("app".to_string());
         assert!(format!("{err}").contains("app"));
+    }
+
+    // ── Saving ───────────────────────────────────────────────────
+
+    #[test]
+    fn test_save_writes_a_versioned_file_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("preferences.json");
+        let mut mgr = PreferencesManager::new(path.clone()).unwrap();
+        mgr.update(Preferences::default()).unwrap();
+
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(json["schemaVersion"], 1);
+        assert_eq!(json["maxBackups"], 10);
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn test_nothing_changes_in_memory_when_saving_fails() {
+        // The parent "directory" of the file is a file.
+        let tmp = tempfile::tempdir().unwrap();
+        let blocker = tmp.path().join("blocker");
+        let mut mgr = PreferencesManager::new(blocker.join("preferences.json")).unwrap();
+        let original = Preferences {
+            play_sound: true,
+            excluded_apps: vec!["code".into()],
+            ..Default::default()
+        };
+        mgr.update(original.clone()).unwrap();
+        std::fs::remove_dir_all(&blocker).unwrap();
+        std::fs::write(&blocker, "").unwrap();
+
+        assert!(mgr.update(Preferences::default()).is_err());
+        assert_eq!(*mgr.get(), original);
+        assert!(mgr.add_excluded_app("gedit".into()).is_err());
+        assert_eq!(*mgr.get(), original);
+        assert!(mgr.remove_excluded_app("code").is_err());
+        assert_eq!(*mgr.get(), original);
+        assert!(mgr.reset_to_defaults().is_err());
+        assert_eq!(*mgr.get(), original);
+    }
+
+    // ── Excluded Apps Rules ──────────────────────────────────────
+
+    #[test]
+    fn test_add_excluded_app_rejects_blank_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut mgr = PreferencesManager::new(tmp.path().join("prefs.json")).unwrap();
+        for blank in ["", "  ", "\t\n"] {
+            let result = mgr.add_excluded_app(blank.to_string());
+            assert!(
+                matches!(result, Err(PreferencesError::Validation(_))),
+                "{blank:?}: {result:?}"
+            );
+        }
+        assert!(mgr.get_excluded_apps().is_empty());
+    }
+
+    #[test]
+    fn test_excluded_apps_are_trimmed_and_unique_without_regard_to_case() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut mgr = PreferencesManager::new(tmp.path().join("prefs.json")).unwrap();
+
+        mgr.add_excluded_app(" KeePassXC ".to_string()).unwrap();
+        assert_eq!(mgr.get_excluded_apps(), ["KeePassXC"]);
+        assert!(matches!(
+            mgr.add_excluded_app("keepassxc".to_string()),
+            Err(PreferencesError::AppAlreadyExcluded(_))
+        ));
+        assert!(mgr.remove_excluded_app("KEEPASSXC ").unwrap());
+        assert!(mgr.get_excluded_apps().is_empty());
+    }
+
+    #[test]
+    fn test_update_cleans_up_excluded_apps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("prefs.json");
+        let mut mgr = PreferencesManager::new(path.clone()).unwrap();
+        mgr.update(Preferences {
+            excluded_apps: vec!["".into(), " code".into(), "Code".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(mgr.get_excluded_apps(), ["code"]);
+        let on_disk = std::fs::read_to_string(path).unwrap();
+        assert!(!on_disk.contains("Code"), "{on_disk}");
     }
 
     // ── Excluded Apps Limit ──────────────────────────────────────

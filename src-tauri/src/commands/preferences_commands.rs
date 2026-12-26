@@ -1,20 +1,14 @@
 //! Tauri IPC commands for preferences management.
 
-use std::sync::Mutex;
-
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::managers::preferences_manager::{PreferencesError, PreferencesManager};
+use crate::managers::preferences_manager::PreferencesError;
 use crate::models::preferences::Preferences;
 
 use super::engine_commands::EngineState;
 use super::error::CommandError;
-
-/// Tauri-managed state wrapper for PreferencesManager.
-pub struct PreferencesState {
-    pub preferences_manager: Mutex<PreferencesManager>,
-}
+use super::state::PreferencesState;
 
 impl From<PreferencesError> for CommandError {
     fn from(err: PreferencesError) -> Self {
@@ -27,31 +21,27 @@ impl From<PreferencesError> for CommandError {
                 code: "APP_ALREADY_EXCLUDED".to_string(),
                 message: err.to_string(),
             },
-            PreferencesError::Io(_) => CommandError {
-                code: "IO_ERROR".to_string(),
-                message: err.to_string(),
-            },
-            PreferencesError::Serialization(_) => CommandError {
-                code: "SERIALIZATION_ERROR".to_string(),
+            PreferencesError::Storage(_) => CommandError {
+                code: "STORAGE_ERROR".to_string(),
                 message: err.to_string(),
             },
         }
     }
 }
 
-fn lock_prefs<'a>(
-    state: &'a State<'_, PreferencesState>,
-) -> Result<std::sync::MutexGuard<'a, PreferencesManager>, CommandError> {
-    state.preferences_manager.lock().map_err(|e| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: format!("Failed to acquire preferences lock: {e}"),
-    })
+/// Makes the autostart entry of the OS match the saved preference.
+pub(super) fn sync_autostart(app: &AppHandle, preferences: &Preferences) {
+    let autolaunch = app.autolaunch();
+    if preferences.start_at_login {
+        let _ = autolaunch.enable();
+    } else {
+        let _ = autolaunch.disable();
+    }
 }
 
 #[tauri::command]
 pub fn get_preferences(state: State<'_, PreferencesState>) -> Result<Preferences, CommandError> {
-    let mgr = lock_prefs(&state)?;
-    Ok(mgr.get().clone())
+    state.read(|manager| manager.get().clone())
 }
 
 #[tauri::command]
@@ -61,74 +51,45 @@ pub fn update_preferences(
     state: State<'_, PreferencesState>,
     engine_state: State<'_, EngineState>,
 ) -> Result<(), CommandError> {
-    let mut mgr = lock_prefs(&state)?;
-    mgr.update(preferences.clone())
-        .map_err(CommandError::from)?;
-    // Sync autostart with the saved preference
-    let autolaunch = app.autolaunch();
-    if preferences.start_at_login {
-        let _ = autolaunch.enable();
-    } else {
-        let _ = autolaunch.disable();
-    }
-    // Apply preferences to the running expansion engine immediately
-    let engine = engine_state.engine.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire engine lock".to_string(),
-    })?;
-    engine
-        .apply_preferences(&preferences)
-        .map_err(|e| CommandError {
-            code: "ENGINE_ERROR".to_string(),
-            message: format!("Failed to apply preferences to engine: {}", e),
-        })?;
+    state.change(&engine_state, |manager| manager.update(preferences))?;
+    sync_autostart(&app, &get_preferences(state)?);
     Ok(())
 }
 
+/// Resets the preferences to the defaults and returns them.
 #[tauri::command]
 pub fn reset_preferences(
+    app: AppHandle,
     state: State<'_, PreferencesState>,
     engine_state: State<'_, EngineState>,
-) -> Result<(), CommandError> {
-    let mut mgr = lock_prefs(&state)?;
-    mgr.reset_to_defaults().map_err(CommandError::from)?;
-    // Apply default preferences to the running engine
-    let defaults = mgr.get().clone();
-    let engine = engine_state.engine.lock().map_err(|_| CommandError {
-        code: "LOCK_ERROR".to_string(),
-        message: "Failed to acquire engine lock".to_string(),
-    })?;
-    engine
-        .apply_preferences(&defaults)
-        .map_err(|e| CommandError {
-            code: "ENGINE_ERROR".to_string(),
-            message: format!("Failed to apply preferences to engine: {}", e),
-        })?;
-    Ok(())
+) -> Result<Preferences, CommandError> {
+    state.change(&engine_state, |manager| manager.reset_to_defaults())?;
+    let preferences = get_preferences(state)?;
+    sync_autostart(&app, &preferences);
+    Ok(preferences)
 }
 
 #[tauri::command]
 pub fn get_excluded_apps(state: State<'_, PreferencesState>) -> Result<Vec<String>, CommandError> {
-    let mgr = lock_prefs(&state)?;
-    Ok(mgr.get_excluded_apps().to_vec())
+    state.read(|manager| manager.get_excluded_apps().to_vec())
 }
 
 #[tauri::command]
 pub fn add_excluded_app(
     app: String,
     state: State<'_, PreferencesState>,
+    engine_state: State<'_, EngineState>,
 ) -> Result<(), CommandError> {
-    let mut mgr = lock_prefs(&state)?;
-    mgr.add_excluded_app(app).map_err(CommandError::from)
+    state.change(&engine_state, |manager| manager.add_excluded_app(app))
 }
 
 #[tauri::command]
 pub fn remove_excluded_app(
     app: String,
     state: State<'_, PreferencesState>,
+    engine_state: State<'_, EngineState>,
 ) -> Result<bool, CommandError> {
-    let mut mgr = lock_prefs(&state)?;
-    mgr.remove_excluded_app(&app).map_err(CommandError::from)
+    state.change(&engine_state, |manager| manager.remove_excluded_app(&app))
 }
 
 #[cfg(test)]
@@ -182,17 +143,5 @@ mod tests {
         assert_eq!(json, "\"system\"");
         let json = serde_json::to_string(&Theme::Dark).unwrap();
         assert_eq!(json, "\"dark\"");
-    }
-
-    #[test]
-    fn test_preferences_state_struct() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("prefs.json");
-        let mgr = PreferencesManager::new(path).unwrap();
-        let state = PreferencesState {
-            preferences_manager: Mutex::new(mgr),
-        };
-        let guard = state.preferences_manager.lock().unwrap();
-        assert!(guard.get().enabled);
     }
 }

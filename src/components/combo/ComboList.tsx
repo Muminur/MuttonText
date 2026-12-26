@@ -12,8 +12,17 @@ type SortField = "name" | "keyword" | "lastUsed" | "useCount";
 type SortDirection = "asc" | "desc";
 
 export function ComboList() {
-  const { combos, loading, error, selectedIds, selectAll, clearSelection, updateCombo } =
-    useComboStore();
+  const {
+    combos,
+    loading,
+    error,
+    actionError,
+    setActionError,
+    selectedIds,
+    selectAll,
+    clearSelection,
+    updateCombo,
+  } = useComboStore();
   const { selectedGroupId } = useGroupStore();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -137,17 +146,13 @@ export function ComboList() {
     setEditorOpen(true);
   };
 
-  // Handle save edited combo
+  // Handle save edited combo; the editor shows the error if this fails
   const handleSaveCombo = async (data: CreateComboInput | UpdateComboInput) => {
-    try {
-      if (editingCombo) {
-        await updateCombo(editingCombo.id, data as UpdateComboInput);
-      }
-      setEditorOpen(false);
-      setEditingCombo(undefined);
-    } catch (error) {
-      console.error("Failed to update combo:", error);
+    if (editingCombo) {
+      await updateCombo(editingCombo.id, data as UpdateComboInput);
     }
+    setEditorOpen(false);
+    setEditingCombo(undefined);
   };
 
   if (loading) {
@@ -185,6 +190,21 @@ export function ComboList() {
           />
         </div>
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between px-4 py-2 text-sm text-red-500 border-b border-gray-200 dark:border-gray-700"
+        >
+          <span>{actionError}</span>
+          <button
+            onClick={() => setActionError(null)}
+            className="ml-3 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Virtualized list */}
       <div className="flex-1 overflow-hidden flex flex-col">

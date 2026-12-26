@@ -1,8 +1,5 @@
 //! Tauri IPC command handlers.
 
-use crate::managers::combo_manager::ComboManager;
-use std::sync::Mutex;
-
 pub mod combo_commands;
 pub mod data_commands;
 pub mod engine_commands;
@@ -11,12 +8,13 @@ pub mod group_commands;
 pub mod picker_commands;
 pub mod preferences_commands;
 pub mod shortcut_commands;
+pub mod startup_commands;
+pub mod state;
+#[cfg(test)]
+mod test_app;
 pub mod tray_commands;
 
-/// Application state shared across all Tauri commands.
-pub struct AppState {
-    pub combo_manager: Mutex<ComboManager>,
-}
+pub use state::{AppState, PreferencesState};
 
 #[cfg(test)]
 mod tests {
@@ -26,5 +24,6 @@ mod tests {
     fn test_commands_module_loads() {
         fn assert_managed_state<T: Send + Sync + 'static>() {}
         assert_managed_state::<AppState>();
+        assert_managed_state::<PreferencesState>();
     }
 }

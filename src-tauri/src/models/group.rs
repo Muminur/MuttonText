@@ -9,10 +9,32 @@ use uuid::Uuid;
 pub struct Group {
     pub id: Uuid,
     pub name: String,
+    #[serde(default)]
     pub description: String,
+    /// While a group is disabled, none of its combos expand. Their own
+    /// `enabled` flags are kept for when the group is enabled again.
+    #[serde(default = "enabled_by_default")]
     pub enabled: bool,
+    /// Marks the one group that takes combos without a group and cannot be
+    /// deleted. Files up to version 0.6.3 do not have this field; there the
+    /// group is recognised by its name, see `ComboManager`.
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default = "Utc::now")]
     pub created_at: DateTime<Utc>,
+    #[serde(default = "Utc::now")]
     pub modified_at: DateTime<Utc>,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+pub const MAX_GROUP_NAME_CHARS: usize = 200;
+
+/// Returns whether two group names count as the same.
+pub fn same_group_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
 impl Group {
@@ -24,6 +46,7 @@ impl Group {
             name: name.into(),
             description: String::new(),
             enabled: true,
+            is_default: false,
             created_at: now,
             modified_at: now,
         }
@@ -86,6 +109,24 @@ mod tests {
         let json = serde_json::to_string(&group).expect("serialize");
         let deserialized: Group = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(group, deserialized);
+    }
+
+    #[test]
+    fn test_group_without_optional_fields_loads_with_defaults() {
+        let json = r#"{ "id": "3f2b8c1e-9d4a-4f6b-8a2e-1c5d7e9f0a1b", "name": "Work" }"#;
+        let group = serde_json::from_str::<Group>(json).map_err(|e| e.to_string());
+        let group = group.as_ref();
+        assert_eq!(group.map(|g| g.name.as_str()), Ok("Work"));
+        // A missing flag must not switch the group off.
+        assert_eq!(group.map(|g| g.enabled), Ok(true));
+        assert_eq!(group.map(|g| g.is_default), Ok(false));
+    }
+
+    #[test]
+    fn test_same_group_name() {
+        assert!(same_group_name("Work", " work "));
+        assert!(same_group_name("ÉTÉ", "été"));
+        assert!(!same_group_name("Work", "Work 2"));
     }
 
     #[test]
