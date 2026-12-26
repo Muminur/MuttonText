@@ -65,6 +65,30 @@ pub trait ClipboardProvider: Send {
     fn clear(&mut self) -> Result<(), ClipboardError>;
 }
 
+impl<P: ClipboardProvider + ?Sized> ClipboardProvider for Box<P> {
+    fn read_text(&mut self) -> Result<String, ClipboardError> {
+        (**self).read_text()
+    }
+    fn read_html(&mut self) -> Result<String, ClipboardError> {
+        (**self).read_html()
+    }
+    fn read_image(&mut self) -> Result<ClipboardImage, ClipboardError> {
+        (**self).read_image()
+    }
+    fn read_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
+        (**self).read_files()
+    }
+    fn write_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        (**self).write_text(text)
+    }
+    fn write_content(&mut self, content: &ClipboardContent) -> Result<(), ClipboardError> {
+        (**self).write_content(content)
+    }
+    fn clear(&mut self) -> Result<(), ClipboardError> {
+        (**self).clear()
+    }
+}
+
 /// Real clipboard provider using arboard.
 pub struct ArboardProvider {
     clipboard: arboard::Clipboard,

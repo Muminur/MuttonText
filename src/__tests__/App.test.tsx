@@ -44,6 +44,13 @@ const commands: Record<string, () => unknown> = {
   get_preferences: () => backend.preferences,
   check_accessibility: () => true,
   get_startup_warnings: () => ["The combo library could not be read"],
+  get_engine_status: () => ({
+    status: "running",
+    isRunning: true,
+    isPaused: false,
+    reason: null,
+    exclusionsSupported: true,
+  }),
   get_keyword_warning: () => null,
   toggle_combo: () => true,
   preview_import: () => ({ format: "muttonTextJson", comboCount: 1, groupCount: 1 }),

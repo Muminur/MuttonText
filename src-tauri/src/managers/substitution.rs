@@ -11,6 +11,7 @@ use thiserror::Error;
 
 use crate::managers::clipboard_manager::{ClipboardGuard, ClipboardManager, ClipboardProvider};
 use crate::managers::variable_evaluator::EvalResult;
+use crate::utils::process::{self, ProcessError};
 
 /// Maximum allowed keyword length to prevent excessive backspace simulation.
 const MAX_KEYWORD_LENGTH: usize = 256;
@@ -45,6 +46,15 @@ pub enum SubstitutionError {
     Timeout(u64),
 }
 
+impl From<ProcessError> for SubstitutionError {
+    fn from(error: ProcessError) -> Self {
+        match error {
+            ProcessError::TimedOut(_, timeout) => Self::Timeout(timeout.as_secs()),
+            other => Self::SimulationFailed(other.to_string()),
+        }
+    }
+}
+
 /// Configuration for the substitution engine.
 #[derive(Debug, Clone)]
 pub struct SubstitutionConfig {
@@ -54,7 +64,8 @@ pub struct SubstitutionConfig {
     pub paste_restore_delay_ms: u64,
     /// Whether to use Shift+Insert instead of Ctrl+V for pasting.
     pub use_shift_insert: bool,
-    /// Timeout for the entire substitution operation in seconds (MT-1103).
+    /// How long an external program may take, in seconds, in addition to the time
+    /// for pressing the keys (MT-1103).
     pub timeout_secs: u64,
     /// Delay before starting backspace deletion, in milliseconds.
     /// This allows applications (especially browsers) to fully process the last
@@ -197,21 +208,28 @@ pub fn press_paste(config: &SubstitutionConfig) -> Result<(), SubstitutionError>
     // Small delay to ensure clipboard is ready
     thread::sleep(delay);
 
-    if config.use_shift_insert {
-        send_key_event(EventType::KeyPress(Key::ShiftLeft), delay)
-            .and_then(|_| press_key(Key::Insert, delay))
-            .and_then(|_| send_key_event(EventType::KeyRelease(Key::ShiftLeft), delay))
+    let (modifier, key) = if config.use_shift_insert {
+        (Key::ShiftLeft, Key::Insert)
+    } else if cfg!(target_os = "macos") {
+        (Key::MetaLeft, Key::KeyV)
     } else {
-        // Use Cmd+V on macOS, Ctrl+V on other platforms
-        let paste_modifier = if cfg!(target_os = "macos") {
-            Key::MetaLeft
-        } else {
-            Key::ControlLeft
-        };
-        send_key_event(EventType::KeyPress(paste_modifier), delay)
-            .and_then(|_| press_key(Key::KeyV, delay))
-            .and_then(|_| send_key_event(EventType::KeyRelease(paste_modifier), delay))
-    }
+        (Key::ControlLeft, Key::KeyV)
+    };
+    press_shortcut(modifier, key, |event| send_key_event(event, delay))
+}
+
+/// Presses `key` while `modifier` is held down.
+fn press_shortcut(
+    modifier: Key,
+    key: Key,
+    mut send: impl FnMut(EventType) -> Result<(), SubstitutionError>,
+) -> Result<(), SubstitutionError> {
+    let pressed = send(EventType::KeyPress(modifier))
+        .and_then(|()| send(EventType::KeyPress(key)))
+        .and_then(|()| send(EventType::KeyRelease(key)));
+    // Otherwise, everything that the user types would be a shortcut.
+    let released = send(EventType::KeyRelease(modifier));
+    pressed.and(released)
 }
 
 /// macOS-specific clipboard paste using CoreGraphics CGEventPost.
@@ -399,6 +417,16 @@ pub fn insert_via_keystrokes(
     }
 }
 
+/// How long xdotool may take for a key, in relation to the delay between two keys.
+/// It is longer if the keyboard layout does not have the character.
+const XDOTOOL_MAX_DELAYS_PER_KEY: u64 = 4;
+
+/// Returns how long xdotool may take to press `keys` keys.
+fn xdotool_timeout(keys: usize, config: &SubstitutionConfig) -> Duration {
+    let per_key = config.key_delay_ms * XDOTOOL_MAX_DELAYS_PER_KEY;
+    Duration::from_secs(config.timeout_secs) + Duration::from_millis(per_key * keys as u64)
+}
+
 /// Deletes `count` characters by sending backspace via xdotool (Linux).
 ///
 /// This method works in terminals (including Claude Code CLI) by using the
@@ -436,25 +464,16 @@ fn press_key_xdotool(
     count: usize,
     config: &SubstitutionConfig,
 ) -> Result<(), SubstitutionError> {
-    let output = std::process::Command::new("xdotool")
-        .arg("key")
-        .arg("--clearmodifiers")
-        .arg("--repeat")
-        .arg(count.to_string())
-        .arg("--delay")
-        .arg(config.key_delay_ms.to_string())
-        .arg(key)
-        .output()
-        .map_err(|e| SubstitutionError::SimulationFailed(format!("xdotool key failed: {}", e)))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(SubstitutionError::SimulationFailed(format!(
-            "xdotool key error: {}",
-            stderr
-        )));
-    }
-
+    let args = [
+        "key",
+        "--clearmodifiers",
+        "--repeat",
+        &count.to_string(),
+        "--delay",
+        &config.key_delay_ms.to_string(),
+        key,
+    ];
+    process::run("xdotool", &args, xdotool_timeout(count, config))?;
     Ok(())
 }
 
@@ -475,24 +494,16 @@ pub fn insert_via_xdotool(
     }
     tracing::debug!("Inserting via xdotool: {} chars", text.len());
 
-    let output = std::process::Command::new("xdotool")
-        .arg("type")
-        .arg("--clearmodifiers")
-        .arg("--delay")
-        .arg(config.key_delay_ms.to_string())
-        .arg("--")
-        .arg(text)
-        .output()
-        .map_err(|e| SubstitutionError::SimulationFailed(format!("xdotool failed: {}", e)))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(SubstitutionError::SimulationFailed(format!(
-            "xdotool error: {}",
-            stderr
-        )));
-    }
-
+    let args = [
+        "type",
+        "--clearmodifiers",
+        "--delay",
+        &config.key_delay_ms.to_string(),
+        "--",
+        text,
+    ];
+    let timeout = xdotool_timeout(text.chars().count(), config);
+    process::run("xdotool", &args, timeout)?;
     Ok(())
 }
 
@@ -690,6 +701,7 @@ fn cursor_steps(text: &str) -> usize {
 }
 
 /// Represents a complete substitution operation.
+#[derive(Clone)]
 pub struct SubstitutionEngine {
     config: SubstitutionConfig,
 }
@@ -1004,6 +1016,70 @@ mod tests {
         assert!(
             !config.use_shift_insert,
             "Should default to Ctrl+V (not Shift+Insert)"
+        );
+    }
+
+    // ── Shortcuts ──────────────────────────────────────────────
+
+    #[test]
+    fn test_modifier_is_released_whatever_happens() {
+        use EventType::{KeyPress, KeyRelease};
+        let events = [
+            KeyPress(Key::ControlLeft),
+            KeyPress(Key::KeyV),
+            KeyRelease(Key::KeyV),
+            KeyRelease(Key::ControlLeft),
+        ];
+        // The event that fails, and those that are sent
+        for (failing, sent) in [
+            (None, &events[..]),
+            (Some(0), &[events[0], events[3]]),
+            (Some(1), &[events[0], events[1], events[3]]),
+            (Some(2), &events),
+            (Some(3), &events),
+        ] {
+            let mut log = Vec::new();
+            let result = press_shortcut(Key::ControlLeft, Key::KeyV, |event| {
+                log.push(event);
+                if failing.is_some_and(|i| events[i] == event) {
+                    return Err(SubstitutionError::SimulationFailed(format!("{event:?}")));
+                }
+                Ok(())
+            });
+            assert_eq!(log, sent, "{failing:?}");
+            let error = result.err().map(|e| e.to_string());
+            let expected = failing.map(|i| format!("{:?}", events[i]));
+            assert_eq!(error.is_some(), expected.is_some());
+            // The first error is the one that tells what went wrong.
+            assert!(error
+                .unwrap_or_default()
+                .ends_with(&expected.unwrap_or_default()));
+        }
+    }
+
+    // ── Timeout of xdotool ─────────────────────────────────────
+
+    #[test]
+    fn test_xdotool_has_time_for_every_key_but_not_more() {
+        let config = SubstitutionConfig::default();
+        let pressing = |keys: u32| Duration::from_millis(config.key_delay_ms) * keys;
+        for keys in [0, 3, 1000, MAX_SNIPPET_SIZE] {
+            let timeout = xdotool_timeout(keys, &config);
+            let pressing = pressing(keys as u32);
+            assert!(timeout > pressing * 2, "{keys}");
+            assert!(timeout < pressing * 10 + Duration::from_secs(10), "{keys}");
+        }
+    }
+
+    #[test]
+    fn test_program_that_hangs_is_a_timeout() {
+        let error = ProcessError::TimedOut("xdotool".into(), Duration::from_secs(7));
+        let error = SubstitutionError::from(error);
+        assert!(matches!(error, SubstitutionError::Timeout(7)), "{error}");
+        let error = SubstitutionError::from(ProcessError::NotInstalled("xdotool".into()));
+        assert!(
+            error.to_string().contains("xdotool is not installed"),
+            "{error}"
         );
     }
 

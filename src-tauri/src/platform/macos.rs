@@ -1041,6 +1041,11 @@ impl KeyboardHook for IOHIDKeyboardHook {
     fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
+
+    /// Only the keys of real keyboards get here.
+    fn sees_injected_keys(&self) -> bool {
+        false
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1067,6 +1072,10 @@ impl FocusDetector for MacOSFocusDetector {
     fn get_active_window_info(&self) -> Result<WindowInfo, PlatformError> {
         Ok(WindowInfo::default())
     }
+
+    fn is_supported(&self) -> bool {
+        false
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1082,6 +1091,7 @@ mod tests {
         let det = MacOSFocusDetector::new();
         let info = det.get_active_window_info().unwrap();
         assert_eq!(info, WindowInfo::default());
+        assert!(!det.is_supported());
     }
 
     #[test]

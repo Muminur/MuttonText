@@ -49,6 +49,13 @@ pub fn run() {
              Is the HOME environment variable set?"
         ))
     });
+    // Two instances would expand everything twice and overwrite each other's files.
+    // The lock is held until the end of the process.
+    let _lock = startup::lock_data_dir(&data_dir).unwrap_or_else(|e| {
+        tracing::info!("Not starting: {}", e);
+        eprintln!("MuttonText is already running.");
+        std::process::exit(0);
+    });
     // Everything below degrades instead of failing, see `startup`.
     let data = startup::open_user_data(&data_dir);
     let mut warnings = data.warnings;
@@ -205,10 +212,12 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| exit_with_error(&format!("the window could not be opened: {e}")))
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                usage_stats::save_uses(&app.state::<AppState>());
+        .run(|app, event| match event {
+            tauri::RunEvent::Exit => usage_stats::save_uses(&app.state::<AppState>()),
+            tauri::RunEvent::WindowEvent { label, event, .. } => {
+                app.state::<EngineState>().on_window_event(&label, &event);
             }
+            _ => {}
         });
 }
 

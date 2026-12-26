@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { StartupWarnings } from "../StartupWarnings";
@@ -7,6 +7,50 @@ import { StartupWarnings } from "../StartupWarnings";
 describe("StartupWarnings", () => {
   beforeEach(() => {
     vi.mocked(invoke).mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("follows the problems that the engine has at the moment", async () => {
+    vi.useFakeTimers();
+    let warnings = ["Library restored"];
+    vi.mocked(invoke).mockImplementation(async () => warnings);
+    const shown = () => screen.queryAllByRole("listitem").map((item) => item.textContent);
+    const poll = () => act(() => vi.advanceTimersByTimeAsync(5000));
+    const { unmount } = render(<StartupWarnings />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(shown()).toEqual(["Library restored"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await poll();
+    expect(shown()).toEqual([]);
+
+    // The keyboard listener failed a while after the start.
+    warnings = ["Library restored", "No display"];
+    await poll();
+    expect(shown()).toEqual(["No display"]);
+    warnings = ["Library restored"];
+    await poll();
+    expect(shown()).toEqual([]);
+
+    // The same problem occurs again after it was dismissed and solved.
+    for (let i = 0; i < 2; i++) {
+      warnings = ["Library restored", "No display"];
+      await poll();
+      expect(shown()).toEqual(["No display"]);
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      await poll();
+      expect(shown()).toEqual([]);
+      warnings = ["Library restored"];
+      await poll();
+    }
+
+    const calls = vi.mocked(invoke).mock.calls.length;
+    unmount();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(invoke).toHaveBeenCalledTimes(calls);
   });
 
   it("shows every warning until it is dismissed", async () => {

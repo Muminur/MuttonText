@@ -1,6 +1,7 @@
 //! Application lifecycle management: single instance, first run, autostart.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use fs2::FileExt;
@@ -18,6 +19,17 @@ pub enum LifecycleError {
 
     #[error("Serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
+}
+
+impl LifecycleError {
+    /// Not every error means that somebody else has the lock.
+    fn from_lock_error(error: io::Error) -> Self {
+        if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
+            Self::AlreadyRunning
+        } else {
+            Self::Io(error)
+        }
+    }
 }
 
 /// Configuration for autostart behavior.
@@ -48,24 +60,28 @@ pub struct LifecycleManager {
 impl LifecycleManager {
     /// Tries to acquire a single-instance file lock.
     ///
+    /// The system releases it when the process ends, whatever the reason. The file
+    /// itself is never deleted and means nothing.
+    ///
     /// Returns `Err(LifecycleError::AlreadyRunning)` if another instance holds the lock.
     pub fn try_acquire_lock(app_dir: &Path) -> Result<Self, LifecycleError> {
         fs::create_dir_all(app_dir)?;
         let lock_path = app_dir.join(LOCK_FILENAME);
-        let lock_file = File::create(&lock_path)?;
+        let lock_file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)?;
 
         lock_file
             .try_lock_exclusive()
-            .map_err(|_| LifecycleError::AlreadyRunning)?;
+            .map_err(LifecycleError::from_lock_error)?;
 
         // Load autostart config if it exists
-        let autostart_path = app_dir.join(AUTOSTART_CONFIG_FILENAME);
-        let autostart_config = if autostart_path.exists() {
-            let content = fs::read_to_string(&autostart_path)?;
-            serde_json::from_str(&content).unwrap_or_default()
-        } else {
-            AutostartConfig::default()
-        };
+        let autostart_config = fs::read_to_string(app_dir.join(AUTOSTART_CONFIG_FILENAME))
+            .ok()
+            .and_then(|content| serde_json::from_str(&content).ok())
+            .unwrap_or_default();
 
         Ok(Self {
             _lock_file: lock_file,
@@ -133,6 +149,36 @@ mod tests {
         // After drop, should be able to acquire again
         let result = LifecycleManager::try_acquire_lock(tmp.path());
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_lock_file_from_before_is_no_obstacle() {
+        // The system releases the lock when the process ends, but the file stays.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(LOCK_FILENAME);
+        fs::write(&path, "left over").unwrap();
+        let mgr = LifecycleManager::try_acquire_lock(tmp.path()).unwrap();
+        assert!(LifecycleManager::try_acquire_lock(tmp.path()).is_err());
+        drop(mgr);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "left over");
+    }
+
+    #[test]
+    fn test_only_a_held_lock_means_that_another_instance_is_running() {
+        let error = |e: io::Error| LifecycleError::from_lock_error(e);
+        let contended = error(fs2::lock_contended_error());
+        assert!(matches!(contended, LifecycleError::AlreadyRunning));
+        // Some network file systems cannot lock files.
+        let unsupported = error(io::Error::from(io::ErrorKind::Unsupported));
+        assert!(matches!(unsupported, LifecycleError::Io(_)));
+    }
+
+    #[test]
+    fn test_unreadable_autostart_file_does_not_prevent_the_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join(AUTOSTART_CONFIG_FILENAME)).unwrap();
+        let mgr = LifecycleManager::try_acquire_lock(tmp.path()).unwrap();
+        assert_eq!(*mgr.get_autostart_config(), AutostartConfig::default());
     }
 
     #[test]

@@ -65,6 +65,7 @@ pub use update_manager::UpdateManager;
 pub mod bug_fixes;
 
 // Engine orchestration
+pub mod active_app;
 pub mod engine_manager;
 pub use engine_manager::{EngineError, EngineManager, EngineStatus};
 

@@ -253,6 +253,21 @@ export interface ImportResult {
 }
 
 // ========================================
+// Engine Types
+// ========================================
+
+/** What the expansion engine is doing */
+export interface EngineStatus {
+  status: "stopped" | "running" | "paused" | "failed";
+  isRunning: boolean;
+  isPaused: boolean;
+  /** Why the engine does not work, if it has failed */
+  reason: string | null;
+  /** Whether applications can be excluded on this platform */
+  exclusionsSupported: boolean;
+}
+
+// ========================================
 // Update Types
 // ========================================
 

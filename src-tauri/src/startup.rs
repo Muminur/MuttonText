@@ -13,6 +13,7 @@ use crate::managers::backup_manager::BackupManager;
 use crate::managers::combo_manager::ComboManager;
 use crate::managers::combo_storage::ComboStorage;
 use crate::managers::engine_manager::EngineManager;
+use crate::managers::lifecycle_manager::{LifecycleError, LifecycleManager};
 use crate::managers::preferences_manager::{PreferencesManager, MAX_BACKUPS_LIMIT};
 use crate::managers::preferences_storage::PreferencesStorage;
 use crate::managers::storage::{
@@ -33,6 +34,22 @@ pub struct UserData {
     /// automatic backup is better left until the user has seen what is left of
     /// the data.
     pub recovered: bool,
+}
+
+/// Makes sure that no other instance uses the data directory `dir`. The result has
+/// to be kept until the app ends.
+///
+/// The only error is `AlreadyRunning`. If the directory cannot be locked at all,
+/// the app works without the lock.
+pub fn lock_data_dir(dir: &Path) -> Result<Option<LifecycleManager>, LifecycleError> {
+    match LifecycleManager::try_acquire_lock(dir) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(LifecycleError::AlreadyRunning) => Err(LifecycleError::AlreadyRunning),
+        Err(e) => {
+            tracing::warn!("Another instance would not be noticed: {}", e);
+            Ok(None)
+        }
+    }
 }
 
 /// Opens the files in the data directory `dir`.
@@ -318,8 +335,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    use crate::managers::clipboard_manager::{ArboardProvider, ClipboardError, ClipboardManager};
-    use crate::managers::engine_manager::EngineStatus;
+    use crate::managers::engine_manager::{EngineParts, EngineStatus};
     use crate::models::combo::{Combo, ComboBuilder};
     use crate::models::group::Group;
     use crate::platform::keyboard_hook::{KeyEvent, KeyboardHook, PlatformError};
@@ -754,6 +770,29 @@ mod tests {
         assert_eq!(files(&dir, "preferences.json.v98"), [prefs.as_bytes()]);
     }
 
+    // ── Single instance ─────────────────────────────────────────
+
+    #[test]
+    fn test_second_instance_is_recognised_before_it_touches_a_file() {
+        let combos = include_bytes!("../tests/fixtures/combos-0.6.3.json");
+        let dir = dir_with(&[("combos.json", combos)]);
+        let first = lock_data_dir(dir.path()).unwrap();
+        assert!(first.is_some());
+        let _data = open_user_data(dir.path());
+
+        let second = lock_data_dir(dir.path());
+        assert!(matches!(second, Err(LifecycleError::AlreadyRunning)));
+        drop(first);
+        assert!(lock_data_dir(dir.path()).unwrap().is_some());
+    }
+
+    #[test]
+    fn test_directory_that_cannot_be_locked_does_not_prevent_the_start() {
+        let dir = dir_with(&[("file", b"")]);
+        let lock = lock_data_dir(&dir.path().join("file"));
+        assert!(matches!(lock, Ok(None)), "{lock:?}");
+    }
+
     // ── Engine ──────────────────────────────────────────────────
 
     struct BrokenHook;
@@ -773,8 +812,9 @@ mod tests {
         }
     }
 
-    fn no_clipboard() -> Result<ClipboardManager<ArboardProvider>, ClipboardError> {
-        Err(ClipboardError::AccessFailed("no display".into()))
+    /// An engine without a clipboard.
+    fn engine() -> EngineManager {
+        EngineManager::with_parts(EngineParts::mock(&MockKeyboardHook::new()))
     }
 
     fn sample_data(paste_method: PasteMethod) -> (TempDir, UserData) {
@@ -793,7 +833,7 @@ mod tests {
     #[test]
     fn test_engine_starts_with_active_combos_and_preferences() {
         let (_dir, data) = sample_data(PasteMethod::SimulateKeystrokes);
-        let engine = EngineManager::with_parts(Box::new(MockKeyboardHook::new()), no_clipboard);
+        let engine = engine();
 
         let warnings = start_engine(&engine, &data.combos, &data.preferences);
 
@@ -808,7 +848,7 @@ mod tests {
     #[test]
     fn test_missing_clipboard_is_only_a_warning() {
         let (_dir, data) = sample_data(PasteMethod::Clipboard);
-        let engine = EngineManager::with_parts(Box::new(MockKeyboardHook::new()), no_clipboard);
+        let engine = engine();
         let warnings = start_engine(&engine, &data.combos, &data.preferences);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("no display"), "{warnings:?}");
@@ -818,7 +858,10 @@ mod tests {
     #[test]
     fn test_engine_that_cannot_start_stays_stopped_with_a_warning() {
         let (_dir, data) = sample_data(PasteMethod::SimulateKeystrokes);
-        let engine = EngineManager::with_parts(Box::new(BrokenHook), no_clipboard);
+        let engine = EngineManager::with_parts(EngineParts {
+            create_hook: Box::new(|| Box::new(BrokenHook)),
+            ..EngineParts::mock(&MockKeyboardHook::new())
+        });
         let warnings = start_engine(&engine, &data.combos, &data.preferences);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("could not be started"), "{warnings:?}");
@@ -828,7 +871,7 @@ mod tests {
     #[test]
     fn test_unusable_engine_gives_one_warning() {
         let (_dir, data) = sample_data(PasteMethod::SimulateKeystrokes);
-        let engine = EngineManager::with_parts(Box::new(MockKeyboardHook::new()), no_clipboard);
+        let engine = engine();
         engine.break_for_testing();
         let warnings = start_engine(&engine, &data.combos, &data.preferences);
         assert_eq!(warnings.len(), 1, "{warnings:?}");

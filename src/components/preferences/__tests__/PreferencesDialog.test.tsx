@@ -26,7 +26,11 @@ describe("PreferencesDialog", () => {
   beforeEach(() => {
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     document.documentElement.classList.remove("dark");
-    commands = { get_preferences: () => saved, update_preferences: () => undefined };
+    commands = {
+      get_preferences: () => saved,
+      update_preferences: () => undefined,
+      get_engine_status: () => ({ exclusionsSupported: true }),
+    };
     vi.mocked(invoke).mockReset();
     vi.mocked(invoke).mockImplementation(async (command) => commands[command]());
     usePreferencesStore.setState(usePreferencesStore.getInitialState(), true);

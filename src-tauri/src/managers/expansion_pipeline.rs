@@ -30,6 +30,7 @@ pub struct ExpansionResult {
 ///
 /// It holds a `MatcherEngine` for detecting keywords and a `SubstitutionEngine`
 /// for performing the actual text replacement.
+#[derive(Clone)]
 pub struct ExpansionPipeline {
     matcher: MatcherEngine,
     substitution: SubstitutionEngine,

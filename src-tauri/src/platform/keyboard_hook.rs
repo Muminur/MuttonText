@@ -5,6 +5,9 @@
 //! and the `PlatformError` error type.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use thiserror::Error;
 
 // ---------------------------------------------------------------------------
@@ -49,6 +52,9 @@ pub enum Key {
     PageUp,
     PageDown,
     F(u8),
+    /// A mouse button. It is none of the keys, but moves the cursor like some of
+    /// them do.
+    MouseButton,
     Other(String),
 }
 
@@ -71,6 +77,7 @@ impl fmt::Display for Key {
             Key::PageUp => write!(f, "PageUp"),
             Key::PageDown => write!(f, "PageDown"),
             Key::F(n) => write!(f, "F{}", n),
+            Key::MouseButton => write!(f, "MouseButton"),
             Key::Other(s) => write!(f, "{}", s),
         }
     }
@@ -142,20 +149,62 @@ impl KeyEvent {
 }
 
 // ---------------------------------------------------------------------------
-// Mouse event (simplified)
+// Modifier state
 // ---------------------------------------------------------------------------
 
-/// Simplified mouse event for buffer-reset purposes.
+/// The modifiers that are tracked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MouseEventType {
-    Click,
+pub enum ModifierKey {
+    Ctrl,
+    Alt,
+    Shift,
+    Meta,
 }
 
-/// A mouse event produced by the platform hook.
-#[derive(Debug, Clone)]
-pub struct MouseEvent {
-    pub event_type: MouseEventType,
-    pub timestamp: std::time::Instant,
+/// Knows which modifiers are held down from the events of their keys.
+///
+/// Sometimes an event is missing, above all when the engine or xdotool presses
+/// these keys as well. A modifier that is stuck would turn everything the user
+/// types into a shortcut. That is why the left and the right key count as one, so
+/// that using either of them corrects the state, and why everything counts as
+/// released at the end of an expansion, see `release_all`.
+#[derive(Debug, Default)]
+pub struct ModifierTracker {
+    ctrl: AtomicBool,
+    alt: AtomicBool,
+    shift: AtomicBool,
+    meta: AtomicBool,
+}
+
+impl ModifierTracker {
+    pub fn set(&self, key: ModifierKey, is_down: bool) {
+        let state = match key {
+            ModifierKey::Ctrl => &self.ctrl,
+            ModifierKey::Alt => &self.alt,
+            ModifierKey::Shift => &self.shift,
+            ModifierKey::Meta => &self.meta,
+        };
+        state.store(is_down, Ordering::SeqCst);
+    }
+
+    pub fn current(&self) -> Modifiers {
+        Modifiers {
+            ctrl: self.ctrl.load(Ordering::SeqCst),
+            alt: self.alt.load(Ordering::SeqCst),
+            shift: self.shift.load(Ordering::SeqCst),
+            meta: self.meta.load(Ordering::SeqCst),
+        }
+    }
+
+    /// Regards all modifiers as released and returns those that were held down.
+    pub fn release_all(&self) -> Modifiers {
+        Modifiers {
+            ctrl: self.ctrl.swap(false, Ordering::SeqCst),
+            alt: self.alt.swap(false, Ordering::SeqCst),
+            shift: self.shift.swap(false, Ordering::SeqCst),
+            meta: self.meta.swap(false, Ordering::SeqCst),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -196,12 +245,36 @@ pub trait KeyboardHook: Send + Sync {
 
     /// Returns `true` if the hook is currently active.
     fn is_running(&self) -> bool;
+
+    /// Returns why the hook stopped without being asked to.
+    fn failure(&self) -> Option<String> {
+        None
+    }
+
+    /// Returns the state of the modifiers if it has to be corrected after the
+    /// engine has pressed keys.
+    fn modifiers(&self) -> Option<Arc<ModifierTracker>> {
+        None
+    }
+
+    /// Returns whether the hook also reports the keys that the engine presses.
+    fn sees_injected_keys(&self) -> bool {
+        true
+    }
 }
 
 /// Detects which window currently has focus.
 pub trait FocusDetector: Send + Sync {
     /// Returns information about the currently active/focused window.
+    ///
+    /// This may take a while and must never be called by the hook.
     fn get_active_window_info(&self) -> Result<WindowInfo, PlatformError>;
+
+    /// Returns `false` if this platform has no way to find out, so that the result
+    /// means nothing.
+    fn is_supported(&self) -> bool {
+        true
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -269,6 +342,79 @@ mod tests {
     fn test_key_event_not_printable_non_char() {
         let ev = KeyEvent::new(Key::Backspace, KeyEventType::Press, Modifiers::default());
         assert_eq!(ev.printable_char(), None);
+    }
+
+    #[test]
+    fn test_modifier_tracker() {
+        use ModifierKey::*;
+        let none = Modifiers::default();
+        let ctrl = Modifiers { ctrl: true, ..none };
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ..ctrl
+        };
+        /// The events of a tracker and the state after each of them.
+        type Events<'a> = &'a [(ModifierKey, bool, Modifiers)];
+        let cases: [(&str, Events); 5] = [
+            ("one", &[(Ctrl, true, ctrl), (Ctrl, false, none)]),
+            (
+                "two",
+                &[
+                    (Ctrl, true, ctrl),
+                    (Shift, true, ctrl_shift),
+                    (
+                        Ctrl,
+                        false,
+                        Modifiers {
+                            shift: true,
+                            ..none
+                        },
+                    ),
+                    (Shift, false, none),
+                ],
+            ),
+            (
+                "others",
+                &[
+                    (Alt, true, Modifiers { alt: true, ..none }),
+                    (Alt, false, none),
+                    (Meta, true, Modifiers { meta: true, ..none }),
+                    (Meta, false, none),
+                ],
+            ),
+            // The release of the left key was missed; the right key is used next.
+            (
+                "missed release",
+                &[(Ctrl, true, ctrl), (Ctrl, true, ctrl), (Ctrl, false, none)],
+            ),
+            ("missed press", &[(Ctrl, false, none), (Ctrl, true, ctrl)]),
+        ];
+        for (name, events) in cases {
+            let tracker = ModifierTracker::default();
+            assert_eq!(tracker.current(), none);
+            for (key, is_down, expected) in events {
+                tracker.set(*key, *is_down);
+                assert_eq!(tracker.current(), *expected, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_modifier_tracker_release_all() {
+        let tracker = ModifierTracker::default();
+        tracker.set(ModifierKey::Ctrl, true);
+        tracker.set(ModifierKey::Meta, true);
+        let held = Modifiers {
+            ctrl: true,
+            meta: true,
+            ..Default::default()
+        };
+        assert_eq!(tracker.release_all(), held);
+        assert_eq!(tracker.current(), Modifiers::default());
+        assert_eq!(tracker.release_all(), Modifiers::default());
+        // A late release changes nothing.
+        tracker.set(ModifierKey::Ctrl, false);
+        assert_eq!(tracker.current(), Modifiers::default());
     }
 
     #[test]

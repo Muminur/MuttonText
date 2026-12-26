@@ -9,10 +9,10 @@ pub mod keyboard_hook;
 pub mod mock;
 pub mod unsupported;
 
-// The macOS hooks have their own key tables, so on macOS only this module's tests use it.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-pub(crate) mod rdev_common;
+// Only used on Linux, but tested on every platform.
+pub mod rdev_common;
+pub mod shared_listener;
+pub mod x11_focus;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -22,22 +22,19 @@ pub mod macos;
 
 // Re-export core types for convenience.
 pub use keyboard_hook::{
-    FocusDetector, Key, KeyEvent, KeyEventType, KeyboardHook, Modifiers, MouseEvent,
-    MouseEventType, PlatformError, WindowInfo,
+    FocusDetector, Key, KeyEvent, KeyEventType, KeyboardHook, ModifierKey, ModifierTracker,
+    Modifiers, PlatformError, WindowInfo,
 };
 
 // Re-export mock types.
 pub use mock::{MockFocusDetector, MockKeyboardHook};
 
 // Re-export the fallback for platforms without a capture backend.
-pub use unsupported::UnsupportedKeyboardHook;
+pub use unsupported::{UnsupportedFocusDetector, UnsupportedKeyboardHook};
 
 // Re-export platform implementations.
 #[cfg(target_os = "linux")]
-pub use linux::{
-    detect_wayland_status, is_xwayland_available, LinuxFocusDetector, LinuxKeyboardHook,
-    WaylandStatus,
-};
+pub use linux::{detect_wayland_status, is_xwayland_available, WaylandStatus};
 
 #[cfg(target_os = "macos")]
 pub use macos::{
